@@ -13,6 +13,8 @@ import plotly.express as px
 import joblib, os, time, json, random
 import streamlit.components.v1 as _components
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+from role_access import filter_visible_items, normalize_echelon
 
 st.set_page_config(page_title="MMLS-AI Dashboard", page_icon="🏥", layout="wide")
 
@@ -179,7 +181,7 @@ def _resolve_api_url():
 API = _resolve_api_url()
 HOS_COLOR = {"GREEN":"#238636","TEAL":"#1f9e9e","AMBER":"#e3b341","RED":"#f85149","PURPLE":"#8b5cf6"}
 
-def _camera_scanner_html(api_url, qty, user):
+def _camera_scanner_html(api_url, qty, user, echelon):
     """In-browser camera barcode/QR scanner (html5-qrcode via CDN).
 
     Decodes with the device webcam and talks straight to the API (CORS is enabled),
@@ -243,6 +245,7 @@ def _camera_scanner_html(api_url, qty, user):
   var API  = __API__;
   var QTY  = __QTY__;
   var USER = __USER__;
+  var SCOPE = __ECHELON__;
   var statusEl = document.getElementById('mmsai-cam-status');
   var logEl    = document.getElementById('mmsai-cam-log');
   var cooldown = false;
@@ -268,14 +271,29 @@ def _camera_scanner_html(api_url, qty, user):
   // Items added from an XML/QR label also match on their stored raw payload.
   var known = {};
   var invById = {};
+  function normalizeEchelon(value) {
+    var normalized = String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (normalized === 'r1' || normalized === 'role1') return 'Role1';
+    if (normalized === 'r2' || normalized === 'r2e' || normalized === 'role2' || normalized === 'role2e') return 'Role2';
+    if (normalized === 'r3' || normalized === 'role3') return 'Role3';
+    return '';
+  }
+  function inScope(item) {
+    return normalizeEchelon(SCOPE) === 'Role3'
+      || normalizeEchelon(item.echelon) === normalizeEchelon(SCOPE);
+  }
   function loadInventory() {
     return fetch(API + '/inventory').then(function (r) { return r.json(); }).then(function (list) {
       known = {}; invById = {};
       (list || []).forEach(function (it) {
-        known[String(it.item_id).toLowerCase()] = true;
-        invById[String(it.item_id).toLowerCase()] = it;
+        var id = String(it.item_id).toLowerCase();
+        known[id] = true;
+        if (inScope(it)) invById[id] = it;
         var raw = String(it.barcode_raw || '');
-        if (raw && raw !== '—') { known[raw.toLowerCase()] = true; invById[raw.toLowerCase()] = it; }
+        if (raw && raw !== '—') {
+          known[raw.toLowerCase()] = true;
+          if (inScope(it)) invById[raw.toLowerCase()] = it;
+        }
       });
     }).catch(function () { known = {}; invById = {}; });
   }
@@ -485,6 +503,8 @@ def _camera_scanner_html(api_url, qty, user):
     var hit = invById[code.toLowerCase()];
     if (hit) {
       logUse(hit.item_id);
+    } else if (known[code.toLowerCase()]) {
+      statusEl.textContent = 'This item is assigned to another role and is not available in your inventory view.';
     } else {
       showRegister(code, pn);
     }
@@ -540,7 +560,8 @@ def _camera_scanner_html(api_url, qty, user):
 </script>
 """.replace("__API__", json.dumps(api_url)) \
    .replace("__QTY__", json.dumps(int(qty))) \
-   .replace("__USER__", json.dumps(user))
+   .replace("__USER__", json.dumps(user)) \
+   .replace("__ECHELON__", json.dumps(echelon))
 
 USERS = {
     "medic01":    {"password":"medic123",   "role":"Medic (Role 1)",       "echelon":"Role1"},
@@ -622,7 +643,34 @@ def _api_request(method, path, **kw):
 
 def api_get(path):
     try:
-        return _api_request("get", path).json()
+        data = _api_request("get", path).json()
+        role_echelon = normalize_echelon(st.session_state.get("echelon"))
+        view_all = role_echelon == "Role3"
+        base_path = path.split("?", 1)[0]
+
+        if view_all:
+            return data
+        if base_path in ("/inventory", "/hours_of_supply") and isinstance(data, list):
+            return filter_visible_items(data, role_echelon)
+        if base_path == "/forecast" and isinstance(data, dict):
+            scoped = dict(data)
+            if isinstance(scoped.get("predictions"), list):
+                scoped["predictions"] = filter_visible_items(
+                    scoped["predictions"], role_echelon
+                )
+            return scoped
+        if base_path == "/audit_log" and isinstance(data, list):
+            inventory_response = _api_request("get", "/inventory").json()
+            allowed_ids = {
+                str(item.get("item_id"))
+                for item in filter_visible_items(inventory_response, role_echelon)
+                if item.get("item_id") is not None
+            }
+            return [
+                event for event in data
+                if isinstance(event, dict) and str(event.get("item_id", "")) in allowed_ids
+            ]
+        return data
     except Exception:
         st.error("Cannot reach the inventory service after ~90s. It may still be starting - please refresh once more.")
         return []
@@ -644,6 +692,11 @@ def api_post_raw(path, body):
         return r.status_code, resp
     except Exception as e:
         return 500, {"error": str(e)}
+
+
+def _screen_help(key, content):
+    with st.popover("❓ Help", help="Open the guide for this screen.", key=f"help_{key}"):
+        st.markdown(content)
 
 # ── LOGIN ──────────────────────────────────────────────────────────────────────
 def _lstm_forecast_window(win, w):
@@ -787,6 +840,7 @@ def show_login():
 def show_dashboard():
     role   = st.session_state.role
     rcolor = ROLE_COLOR.get(role, "#8b949e")
+    role_echelon = normalize_echelon(st.session_state.get("echelon"))
 
     col_h, col_u = st.columns([4,1])
     with col_h:
@@ -812,7 +866,19 @@ def show_dashboard():
         </div>""", unsafe_allow_html=True)
         if st.button("Logout", use_container_width=True):
             st.session_state.logged_in = False
+            st.session_state.matched_item = None
+            st.session_state.search_no_match = False
+            st.session_state.register_mode = False
             st.rerun()
+
+    scope_label = "All echelons" if role_echelon == "Role3" else f"{role_echelon or 'No'} inventory only"
+    st.markdown(
+        f"<div style='background:#0d1117;border:1px solid {rcolor}88;border-left:4px solid {rcolor};"
+        f"border-radius:8px;padding:9px 14px;margin:0 0 14px'>"
+        f"<b style='color:{rcolor}'>CURRENT ROLE: {role}</b>"
+        f"<span style='color:#c9d1d9'> &nbsp;·&nbsp; INVENTORY VIEW: {scope_label}</span></div>",
+        unsafe_allow_html=True,
+    )
 
     # ── Auto-refresh (opt-in, mentor review item 3) ──────────────────────────
     # A fragment timer reruns the whole app on a fixed interval. It is off by
@@ -842,11 +908,7 @@ def show_dashboard():
         _auto_refresh_tick()
 
     # KPI cards
-    inv_all  = api_get("/inventory")
-    if "Role 3" in role:
-        inv = inv_all  
-    else:
-        inv = [item for item in inv_all if item.get("echelon") == st.session_state.echelon]
+    inv = api_get("/inventory") or []
     if inv:
         total   = len(inv)
         alerts  = sum(1 for i in inv if i.get("alert"))
@@ -887,6 +949,12 @@ def show_dashboard():
 
     # ── TAB 1: INVENTORY ──────────────────────────────────────────────────────
     with tab1:
+        _screen_help(
+            "inventory",
+            "Shows live stock assigned to your role. **Role 1 and Role 2** see their own echelon; "
+            "**Role 3** can see all echelons. Stock, low-stock alerts, expiry warnings, and "
+            "hours-of-supply tiers update when you refresh.",
+        )
         st.subheader("📦 Live Inventory ")
         
         # Action Buttons
@@ -958,6 +1026,21 @@ def show_dashboard():
                 })
                 
             df = pd.DataFrame(rows)
+            allocation_columns = {
+                "Role1": ["Role 1 (BAS)"],
+                "Role2": ["Role 2 (FSE)", "Role 2+ (E-FST)", "FST"],
+                "Role3": [
+                    "Role 1 (BAS)", "Role 2 (FSE)", "Role 2+ (E-FST)",
+                    "FST", "Role 3 (CSH)",
+                ],
+            }.get(role_echelon, [])
+            all_allocation_columns = [
+                "Role 1 (BAS)", "Role 2 (FSE)", "Role 2+ (E-FST)", "FST",
+                "Role 3 (CSH)",
+            ]
+            df = df.drop(
+                columns=[c for c in all_allocation_columns if c not in allocation_columns]
+            )
             
             def color_tier(val):
                 c = {"GREEN":"background-color:#0d2818;color:#3fb950;font-weight:bold;",
@@ -1010,7 +1093,7 @@ def show_dashboard():
             # --- NORMAL MODE LOGIC ---
             else:
                 styled_df = df.style.map(color_tier, subset=["HoS Tier"]) \
-                                    .set_properties(subset=["Role 1 (BAS)", "Role 2 (FSE)", "Role 2+ (E-FST)", "FST", "Role 3 (CSH)", "UNIT", "Cat #", "FSC", "Sterile ?"], **{'text-align': 'center'}) \
+                                    .set_properties(subset=[c for c in allocation_columns + ["UNIT", "Cat #", "FSC", "Sterile ?"] if c in df.columns], **{'text-align': 'center'}) \
                                     .hide(subset=["HoS Tier"], axis=1)
                                     
                 st.dataframe(
@@ -1024,9 +1107,21 @@ def show_dashboard():
                         "ITEM / DESCRIPTION": st.column_config.TextColumn(width="medium")
                     }
                 )
+        else:
+            st.info(
+                f"No inventory items are currently available for {role}. "
+                "Refresh or ask an administrator to check the inventory service."
+            )
     # ── TAB 2: QR SCANNER ─────────────────────────────────────────────────────
   
     with tab2:
+        _screen_help(
+            "medicine-search",
+            "Searches inventory visible to your role. Selecting an existing item lets you record "
+            "its use. If you need a distinct product or strength with the same name, choose "
+            "**Register a separate item**. The registration form includes a controlled-drug "
+            "checkbox; mark it when applicable so use is flagged in the audit log.",
+        )
         st.subheader("🔍 Item Search & Registration")
         col_scan, col_qr = st.columns([3, 2])
         with col_qr:
@@ -1053,7 +1148,8 @@ def show_dashboard():
                     cam_qty  = cq.number_input("Qty per scan", 1, 50, 1, key="scan_cam_qty")
                     cam_user = cu.text_input("User", value=st.session_state.username,
                                              key="scan_cam_user")
-                    _components.html(_camera_scanner_html(API, int(cam_qty), cam_user),
+                    _components.html(_camera_scanner_html(
+                        API, int(cam_qty), cam_user, st.session_state.echelon),
                                      height=520)
                     if st.button("🔄 Refresh stock figures now", key="scan_cam_refresh"):
                         st.rerun()
@@ -1224,18 +1320,22 @@ def show_dashboard():
                 if found:
                     st.session_state["matched_item"]   = found
                     st.session_state["search_no_match"] = False
+                    st.session_state["search_raw"]      = raw
                     st.session_state.register_mode     = False
                     st.session_state["med_info"]       = None
                 else:
                     st.session_state["matched_item"]   = None
                     st.session_state["search_no_match"] = True
                     st.session_state["search_raw"]     = raw
+                    st.session_state.pop("registration_item_id", None)
+                    st.session_state["suggested_item_id"] = f"NEW-{uuid4().hex[:8].upper()}"
             
             # Show matched item persistently across reruns
             matched = st.session_state.get("matched_item")
             if matched:
                 inv_all  = api_get("/inventory")
-                matched  = next((i for i in inv_all if i["item_id"] == matched["item_id"]), matched)
+                matched  = next((i for i in inv_all if i["item_id"] == matched["item_id"]), None)
+            if matched:
                 tc = HOS_COLOR.get(matched.get("hos_tier","GREEN"),"#3fb950")
                 st.markdown(f"""
                 <div style='background:#0d2818;border:1px solid #238636;
@@ -1254,7 +1354,7 @@ def show_dashboard():
                 
                 qty_scan  = st.number_input("Quantity Used", 1, 50, 1, key="qrqty2")
                 user_scan = st.text_input("User ID", value=st.session_state.username, key="qrusr2")
-                col_rec, col_clr = st.columns(2)
+                col_rec, col_clr, col_register = st.columns([2, 1, 2])
                 with col_rec:
                     if st.button("✅ Record Usage", use_container_width=True, key="rec2"):
                         r = api_post("/scan",{"item_id":matched["item_id"],
@@ -1270,6 +1370,21 @@ def show_dashboard():
                 with col_clr:
                     if st.button("✖ Clear", use_container_width=True, key="clr_match"):
                         st.session_state["matched_item"] = None
+                        st.rerun()
+                with col_register:
+                    if st.button(
+                        "➕ Register separate item",
+                        use_container_width=True,
+                        key="register_separate_match",
+                        help="Use for a different product or strength, not to duplicate the same stock item.",
+                    ):
+                        st.session_state["matched_item"] = None
+                        st.session_state["search_no_match"] = True
+                        st.session_state["search_raw"] = st.session_state.get("search_raw") or raw
+                        st.session_state["med_info"] = None
+                        st.session_state.register_mode = False
+                        st.session_state.pop("registration_item_id", None)
+                        st.session_state["suggested_item_id"] = f"NEW-{uuid4().hex[:8].upper()}"
                         st.rerun()
             
             # NOT IN INVENTORY — search online or in BST Catalog
@@ -1509,6 +1624,9 @@ def show_dashboard():
                                     
                             st.session_state["med_info"]   = med_info
                             st.session_state["med_raw"]    = raw
+                            st.session_state["register_controlled_drug"] = bool(
+                                med_info.get("controlled", False)
+                            )
                             st.session_state.register_mode = True
 
                         except Exception as e:
@@ -1518,6 +1636,8 @@ def show_dashboard():
                 # Show pre-filled register form
                 if st.session_state.register_mode and st.session_state.get("med_info"):
                     med = st.session_state["med_info"]
+                    if not st.session_state.get("suggested_item_id"):
+                        st.session_state["suggested_item_id"] = f"NEW-{uuid4().hex[:8].upper()}"
                     st.markdown("---")
                     source = med.get("source","Online")
                     st.markdown(f"""
@@ -1534,8 +1654,6 @@ def show_dashboard():
                     cats = ["Analgesic","Anaesthetic","Haemostasis","Thoracic","Transfusion","IV Therapy","IV Access","Airway","Equipment","PPE","Burns","Trauma","Orthopaedic","DCO/DCS","Other", "General Surgery", "Neurosurgery"]
                     default_cat = med.get("category","Other")
                     cat_idx = cats.index(default_cat) if default_cat in cats else len(cats)-1
-                    _inv_count = len(api_get("/inventory"))
-                    
                     med_name_full = med.get("medicine_name", raw)
                     extracted_nsn = ""
                     clean_name = med_name_full
@@ -1546,10 +1664,24 @@ def show_dashboard():
                     
                     col_f1, col_f2 = st.columns(2)
                     with col_f1:
-                        r_nsn  = st.text_input("NSN (NATO Stock Number)", value=extracted_nsn if extracted_nsn else f"ITM{str(_inv_count+1).zfill(3)}")
+                        r_nsn = st.text_input(
+                            "Item ID / NSN",
+                            value=extracted_nsn or st.session_state["suggested_item_id"],
+                            key="registration_item_id",
+                            help="Use the official NSN when available; otherwise keep the unique suggested item ID.",
+                        )
                         r_name = st.text_input("ITEM / DESCRIPTION", value=clean_name)
                         r_cat  = st.selectbox("CATEGORY", cats, index=cat_idx)
                         r_unit = st.text_input("UNIT", value=med.get("unit", "ea"))
+                        if search_type != "💊 Medicine":
+                            st.session_state["register_controlled_drug"] = False
+                        r_controlled = st.checkbox(
+                            "Controlled drug",
+                            value=bool(med.get("controlled", False)),
+                            key="register_controlled_drug",
+                            help="Enable for controlled medicines so each recorded use is marked in the audit log.",
+                            disabled=search_type != "💊 Medicine",
+                        )
                         r_fsc  = st.text_input("FSC", value=med.get("fsc", "—"))
                         r_cotccc = st.text_input("CoTCCC / Clinical Ref", value=med.get("cotccc", "—"))
                         r_sterile = st.text_input("Sterile?", value=med.get("sterile", "YES"))
@@ -1561,7 +1693,7 @@ def show_dashboard():
                         r_fst = st.text_input("FST", value=med.get("fst", "—"))
                         r_role3 = st.text_input("Role 3 (CSH)", value=med.get("role3", "—"))
                         
-                        echs = ["Role1","Role2","Role3"]
+                        echs = ["Role1", "Role2", "Role3"] if role_echelon == "Role3" else [role_echelon or "Role1"]
                         r_ech = st.selectbox("Assign AI Echelon", echs, index=0)
                         r_stk = st.number_input("Initial AI Stock", 1, 1000, int(med.get("suggested_stock", 50)))
 
@@ -1579,6 +1711,9 @@ def show_dashboard():
                         payload = {
                             "item_id": r_nsn.strip(), "item_name": r_name.strip(),
                             "category": r_cat, "unit": r_unit,
+                            "controlled_drug": bool(
+                                r_controlled and search_type == "💊 Medicine"
+                            ),
                             "role1": r_role1, "role2": r_role2, "role2_plus": r_role2p,
                             "fst": r_fst, "role3": r_role3, "fsc": r_fsc,
                             "contents": r_contents, "cotccc": r_cotccc,
@@ -1595,7 +1730,7 @@ def show_dashboard():
                                 st.session_state["med_info"]        = None
                                 st.session_state["fda_name"]        = ""
                                 st.session_state.qr_result          = None
-                                st.balloons()
+                                st.toast("Completed", icon="✅")
                                 st.success(f"✅ **{r_name}** added to MMLS-AI inventory! Go to Inventory tab to see it.")
                             elif code == 409:
                                 st.warning(f"⚠️ Item ID **{r_nsn}** already exists. Change the Item ID and try again.")
@@ -1613,6 +1748,12 @@ def show_dashboard():
     # ── TAB 3: XGBOOST FORECAST ───────────────────────────────────────────────
     if tab3:
         with tab3:
+            _screen_help(
+                "xgboost",
+                "XGBoost estimates each visible item's consumption rate from operational tempo and "
+                "casualty mix. **Green = OK**; **red = critical** (RED or PURPLE hours-of-supply "
+                "tier). The table retains the detailed five-tier HoS status.",
+            )
             st.subheader("XGBoost AI Demand Forecast")
             c1,c2,c3,c4 = st.columns(4)
             with c1: tempo = st.slider("Operational Tempo",0.1,1.0,0.5,0.05)
@@ -1624,12 +1765,17 @@ def show_dashboard():
                 if data and "predictions" in data:
                     preds = data["predictions"]
                     df_p  = pd.DataFrame(preds)
+                    df_p["forecast_status"] = np.where(
+                        df_p["hos_tier"].isin(["RED", "PURPLE"]), "Critical", "OK"
+                    )
                     df_p["short_name"] = df_p["item_name"].apply(lambda x: x if len(str(x)) < 30 else str(x)[:27] + "...")
                     fig = px.bar(df_p.sort_values("predicted_rate"),
                         x="predicted_rate", y="short_name", orientation="h",
-                        color="hos_tier", color_discrete_map=HOS_COLOR,
+                        color="forecast_status",
+                        color_discrete_map={"OK": "#3fb950", "Critical": "#f85149"},
                         title=f"Predicted Consumption — Tempo:{tempo} T1:{t1} T2:{t2} T3:{t3}",
-                        labels={"predicted_rate":"Rate (u/hr)", "short_name":""},
+                        labels={"predicted_rate":"Rate (u/hr)", "short_name":"",
+                                "forecast_status":"Status"},
                         hover_data={"item_name": True})
                     fig.update_layout(plot_bgcolor="#0d1117", paper_bgcolor="#161b22",
                                       font_color="#c9d1d9", height=480, title_font_size=12,
@@ -1645,6 +1791,12 @@ def show_dashboard():
     # ── TAB 6: LSTM TREND ─────────────────────────────────────────────────────
     if tab6:
         with tab6:
+            _screen_help(
+                "lstm",
+                "The live chart compares recorded hourly use with the LSTM trend estimate and "
+                "inventory baseline for an item visible to your role. It is a surge-trend aid, "
+                "not a per-item demand guarantee; the validation chart uses a recorded synthetic surge.",
+            )
             st.subheader("LSTM Surge Trend Model — Live")
             st.caption(
                 "Actual = units used per hour for the selected item, bucketed live from the audit "
@@ -1763,6 +1915,12 @@ def show_dashboard():
 
     # ── TAB 4: HOURS OF SUPPLY ────────────────────────────────────────────────
     with tab4:
+        _screen_help(
+            "hours-of-supply",
+            "Hours of Supply (HoS) estimates how long available stock will last. Green and teal "
+            "indicate more time; amber, red, and purple indicate increasing urgency. Role 1/2 "
+            "see their echelon; Role 3 sees all echelons.",
+        )
         st.subheader("Hours of Supply — Live Status")
         hos_data = api_get("/hours_of_supply")
         if hos_data:
@@ -1894,6 +2052,12 @@ def show_dashboard():
     # ── TAB 7: CROSS-ECHELON MAP ──────────────────────────────────────────────
     if tab7:
         with tab7:
+            _screen_help(
+                "cross-echelon-map",
+                "Compares live stock-health summaries for Role 1, Role 2, and Role 3. This "
+                "cross-echelon view is available only to Role 3. Map coordinates are illustrative, "
+                "not live GPS positions.",
+            )
             st.subheader("Cross-Echelon Supply Chain View")
             st.caption("Multi-echelon visibility across Role 1, 2 and 3 facilities")
 
@@ -2028,6 +2192,12 @@ def show_dashboard():
     # ── TAB 8: VALIDATION ─────────────────────────────────────────────────────
     if tab8:
         with tab8:
+            _screen_help(
+                "validation",
+                "Runs demonstration checks for low-stock alerts, demand surges, and controlled-drug "
+                "audit records. Some scenarios change live inventory by recording usage; use them "
+                "only with test data.",
+            )
             st.subheader("Validation Scenarios")
             sc1,sc2,sc3,sc4 = st.tabs(["Scenario 1 — Low Stock Alert",
                                     "Scenario 2 — MASCAL Surge",
@@ -2072,11 +2242,16 @@ def show_dashboard():
                     if data and "predictions" in data:
                         preds = data["predictions"]
                         df_p  = pd.DataFrame(preds)
+                        df_p["forecast_status"] = np.where(
+                            df_p["hos_tier"].isin(["RED", "PURPLE"]), "Critical", "OK"
+                        )
                         fig   = px.bar(df_p.sort_values("predicted_rate"),
                             x="predicted_rate",y="item_name",orientation="h",
-                            color="hos_tier",color_discrete_map=HOS_COLOR,
+                            color="forecast_status",
+                            color_discrete_map={"OK": "#3fb950", "Critical": "#f85149"},
                             title=f"MASCAL Surge — Tempo:{s2t} T1:{s2t1}",
-                            labels={"predicted_rate":"Rate (u/hr)","item_name":""})
+                            labels={"predicted_rate":"Rate (u/hr)","item_name":"",
+                                    "forecast_status":"Status"})
                         fig.update_layout(plot_bgcolor="#0d1117",paper_bgcolor="#161b22",
                                           font_color="#c9d1d9",height=480)
                         st.plotly_chart(fig, use_container_width=True, config={'displayModeBar': False})
@@ -2239,6 +2414,12 @@ def show_dashboard():
 
     # ── TAB 5: AUDIT LOG ──────────────────────────────────────────────────────
     with tab5:
+        _screen_help(
+            "audit-log",
+            "Lists usage and clinical events for items visible to your role. Role 1/2 see their "
+            "own echelon's records; Role 3 sees all records. Controlled-drug entries are marked "
+            "for accountability. Use Download CSV to export the visible events.",
+        )
         st.subheader("Controlled Drug & Clinical Event Audit Log")
         if st.button("🔄 Refresh", key="ref5"): st.rerun()
         logs = api_get("/audit_log")
@@ -2253,8 +2434,18 @@ def show_dashboard():
             st.info("No events logged yet.")
 
     with tab9:
+        _screen_help(
+            "digital-twin",
+            "The planning simulation models a synthetic multi-echelon supply chain; these scenario "
+            "outputs are not live stock at another role. The live inventory forecast is limited to "
+            "your role, while Role 3 can view all echelons.",
+        )
         from twin_dashboard import render_twin_dashboard
-        render_twin_dashboard(API)
+        render_twin_dashboard(
+            API,
+            assigned_echelon=st.session_state.echelon,
+            view_all=role_echelon == "Role3",
+        )
 
 # ── MAIN ───────────────────────────────────────────────────────────────────────
 if not st.session_state.logged_in:

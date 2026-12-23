@@ -11,6 +11,7 @@ import pandas as pd
 import plotly.express as px
 import requests
 import streamlit as st
+from role_access import filter_visible_items
 
 # Base delays from lsco_twin/config.py. The twin's delay inputs are HOURS; the
 # two multipliers on the dashboard scale these, so the effective hours/days are
@@ -29,7 +30,7 @@ def _delay_caption(base, factor):
     return f"Multiplier applies to **hours**. At {factor:.1f}×: {parts}"
 
 
-def render_twin_dashboard(api_url):
+def render_twin_dashboard(api_url, assigned_echelon=None, view_all=False):
     st.subheader("Large-Scale Combat Operations Digital Twin")
     st.caption(
         "The simulator defaults to 2,000 casualties per day (triage mix 20% T1 / 30% T2 / "
@@ -312,7 +313,9 @@ def render_twin_dashboard(api_url):
         return
 
     st.caption(f"Generated at {live['generated_at']} · {live['classification']}")
-    predictions = live.get("predictions", [])
+    predictions = filter_visible_items(
+        live.get("predictions", []), assigned_echelon, view_all=view_all
+    )
     if not predictions:
         st.info("No inventory items are available for forecasting.")
         return

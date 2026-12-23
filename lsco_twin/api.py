@@ -129,6 +129,7 @@ def _live_predictions(items, events, now, horizon_h):
             {
                 "item_id": item_id,
                 "item_name": item.get("item_name", item_id),
+                "echelon": item.get("echelon", "Role1"),
                 "current_stock": stock,
                 "baseline_rate": round(baseline, 4),
                 "predicted_rate": round(predicted_rate, 4),
