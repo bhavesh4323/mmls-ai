@@ -1,6 +1,9 @@
 # MMLS-AI — Military Medical Logistics System (AI)
 ## Complete Project Documentation
 
+**Documentation update:** 28 December 2026  
+Changes in this version include the five-tier XGBoost forecast chart (GREEN, TEAL, AMBER, RED, PURPLE), consistent HoS color coding, and terminology clarifications for the role and triage controls.
+
 ---
 
 ## Table of Contents
@@ -345,9 +348,11 @@ After clicking **"🤖 Run XGBoost Forecast"**, you see two things:
 
 **1. Horizontal Bar Chart — "Predicted Consumption"**
 - One bar per item, showing the predicted consumption rate (units/hour)
-- Green bars mean **OK**; red bars mean **Critical** (RED or PURPLE hours-of-supply tier). The results table retains all five tier labels.
+- Bars are ordered from the lowest Hours of Supply to the highest, placing the most urgent items first.
+- Every bar uses the item's Hours-of-Supply tier color: **GREEN = green, TEAL = teal, AMBER = amber/orange, RED = red, PURPLE = purple**.
+- Hover over a bar to see the item name, predicted rate, stock, Hours of Supply, and HoS tier. The results table provides the complete values.
 - Chart title shows the parameters used: "Predicted Consumption — Tempo:0.5 T1:0.2 T2:0.2 T3:0.1"
-- **How to read it:** Longer bars = faster consumption = will run out sooner. Red/Purple bars are the most urgent.
+- **How to read it:** The item position identifies urgency by forecasted HoS; the bar length shows predicted consumption rate. A top-positioned PURPLE or RED item with a long bar requires the greatest attention.
 
 **2. Results Table**
 
@@ -964,6 +969,7 @@ These are important to know so you don't rely on features that don't work as exp
 | **ABO/Rh** | Blood-group systems used to classify blood types |
 | **AI** | Artificial Intelligence |
 | **API** | Application Programming Interface; the service the dashboard uses to read and update data |
+| **AMBER** | Hours-of-Supply tier for 6–12 hours remaining; shown in amber/orange |
 | **BAS** | Battalion Aid Station (Role 1) |
 | **BST** | The medical-consumables catalog source used by this project |
 | **CoTCCC / TCCC** | Committee on Tactical Combat Casualty Care / Tactical Combat Casualty Care |
@@ -977,6 +983,7 @@ These are important to know so you don't rely on features that don't work as exp
 | **FSE** | Forward Surgical Element |
 | **FST** | Forward Surgical Team |
 | **HoS** | Hours of Supply; estimated stock duration at the current consumption rate |
+| **JSON** | JavaScript Object Notation; the data format used by API requests and responses |
 | **KPI** | Key Performance Indicator |
 | **LSCO** | Large-Scale Combat Operations |
 | **LSTM** | Long Short-Term Memory; a recurrent neural-network architecture |

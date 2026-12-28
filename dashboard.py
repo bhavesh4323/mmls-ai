@@ -1765,21 +1765,37 @@ def show_dashboard():
                 if data and "predictions" in data:
                     preds = data["predictions"]
                     df_p  = pd.DataFrame(preds)
-                    df_p["forecast_status"] = np.where(
-                        df_p["hos_tier"].isin(["RED", "PURPLE"]), "Critical", "OK"
-                    )
                     df_p["short_name"] = df_p["item_name"].apply(lambda x: x if len(str(x)) < 30 else str(x)[:27] + "...")
-                    fig = px.bar(df_p.sort_values("predicted_rate"),
+                    df_p["hos_tier"] = df_p["hos_tier"].str.upper()
+                    df_p = df_p.sort_values(["hours_of_supply", "predicted_rate"], ascending=[True, False])
+                    fig = px.bar(df_p,
                         x="predicted_rate", y="short_name", orientation="h",
-                        color="forecast_status",
-                        color_discrete_map={"OK": "#3fb950", "Critical": "#f85149"},
+                        color="hos_tier",
+                        category_orders={"hos_tier": ["PURPLE", "RED", "AMBER", "TEAL", "GREEN"]},
+                        color_discrete_map={
+                            "GREEN": HOS_COLOR["GREEN"],
+                            "TEAL": HOS_COLOR["TEAL"],
+                            "AMBER": HOS_COLOR["AMBER"],
+                            "RED": HOS_COLOR["RED"],
+                            "PURPLE": HOS_COLOR["PURPLE"],
+                        },
                         title=f"Predicted Consumption — Tempo:{tempo} T1:{t1} T2:{t2} T3:{t3}",
                         labels={"predicted_rate":"Rate (u/hr)", "short_name":"",
-                                "forecast_status":"Status"},
-                        hover_data={"item_name": True})
+                                "hos_tier":"HoS Tier"},
+                        hover_data={
+                            "item_name": True,
+                            "current_stock": True,
+                            "predicted_rate": ":.3f",
+                            "hours_of_supply": ":.1f",
+                            "hos_tier": True,
+                        })
                     fig.update_layout(plot_bgcolor="#0d1117", paper_bgcolor="#161b22",
                                       font_color="#c9d1d9", height=480, title_font_size=12,
-                                      margin=dict(r=20, t=40, b=20))
+                                      margin=dict(r=20, t=40, b=20),
+                                      legend_title_text="HoS Tier",
+                                      yaxis={"categoryorder": "array",
+                                             "categoryarray": df_p["short_name"].tolist(),
+                                             "autorange": "reversed"})
                     fig.update_yaxes(automargin=True)
                     fig.update_xaxes(rangemode="tozero")
                     st.plotly_chart(fig, use_container_width=True, theme=None, config={'displayModeBar': False})
@@ -2242,18 +2258,29 @@ def show_dashboard():
                     if data and "predictions" in data:
                         preds = data["predictions"]
                         df_p  = pd.DataFrame(preds)
-                        df_p["forecast_status"] = np.where(
-                            df_p["hos_tier"].isin(["RED", "PURPLE"]), "Critical", "OK"
-                        )
-                        fig   = px.bar(df_p.sort_values("predicted_rate"),
+                        df_p["hos_tier"] = df_p["hos_tier"].str.upper()
+                        df_p = df_p.sort_values(["hours_of_supply", "predicted_rate"], ascending=[True, False])
+                        fig   = px.bar(df_p,
                             x="predicted_rate",y="item_name",orientation="h",
-                            color="forecast_status",
-                            color_discrete_map={"OK": "#3fb950", "Critical": "#f85149"},
+                            color="hos_tier",
+                            category_orders={"hos_tier": ["PURPLE", "RED", "AMBER", "TEAL", "GREEN"]},
+                            color_discrete_map={
+                                "GREEN": HOS_COLOR["GREEN"],
+                                "TEAL": HOS_COLOR["TEAL"],
+                                "AMBER": HOS_COLOR["AMBER"],
+                                "RED": HOS_COLOR["RED"],
+                                "PURPLE": HOS_COLOR["PURPLE"],
+                            },
                             title=f"MASCAL Surge — Tempo:{s2t} T1:{s2t1}",
                             labels={"predicted_rate":"Rate (u/hr)","item_name":"",
-                                    "forecast_status":"Status"})
+                                    "hos_tier":"HoS Tier"},
+                            hover_data={"predicted_rate":":.3f","hours_of_supply":":.1f","hos_tier":True})
                         fig.update_layout(plot_bgcolor="#0d1117",paper_bgcolor="#161b22",
-                                          font_color="#c9d1d9",height=480)
+                                          font_color="#c9d1d9",height=480,
+                                          legend_title_text="HoS Tier",
+                                          yaxis={"categoryorder":"array",
+                                                 "categoryarray":df_p["item_name"].tolist(),
+                                                 "autorange":"reversed"})
                         st.plotly_chart(fig, use_container_width=True, config={'displayModeBar': False})
                         crit = df_p[df_p["hos_tier"].isin(["RED","PURPLE"])]
                         if len(crit)>0:
