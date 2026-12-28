@@ -68,7 +68,7 @@ If a current consumption rate is unavailable or zero, MMLS-AI shows **No usage d
 | **Live Inventory** | Real-time stock levels for every medical item, with Artificial Intelligence (AI)-calculated hours-of-supply and low-stock alerts |
 | **Item Search & Registration** | Search for an item by name, auto-look it up in BST NSN catalog / FDA / Wikipedia, and register new items into the system |
 | **Usage Recording** | Log every time an item is used — decrements stock, writes an audit entry, fires low-stock alerts |
-| **XGBoost Forecast** | Artificial Intelligence (AI) demand prediction per item based on operational tempo and the T1 Immediate / T2 Urgent / T3 Minor triage mix |
+| **XGBoost Forecast** | Artificial Intelligence (AI) estimates of each item's demand based on how intense operations are and the expected proportions of severe, urgent, and minor casualties |
 | **LSTM Surge Detection** | A Long Short-Term Memory model built with plain Python/NumPy (no server TensorFlow) that detects consumption trend spikes (mass-casualty surges) over 48 hours |
 | **Hours of Supply** | Color-coded dashboard showing how many hours each item will last at current consumption rates |
 | **Centralised reorder and requests** | A centralised reorder/request workflow that connects medics directly to Role 3; approval credits stock and writes an audit entry |
