@@ -11,6 +11,7 @@ import pandas as pd
 import plotly.express as px
 import requests
 import streamlit as st
+import json
 from role_access import filter_visible_items
 
 # Base delays from lsco_twin/config.py. The twin's delay inputs are HOURS; the
@@ -78,6 +79,11 @@ def render_twin_dashboard(api_url, assigned_echelon=None, view_all=False):
     # ── Walking blood bank model inputs (mentor review item 10) ──
     with st.expander("🩸 Walking blood bank — ABO/Rh and donor-attrition inputs (Nye et al. 2014)"):
         st.caption(
+            "**Plain-language meaning:** a walking blood bank (WBB) uses pre-screened volunteer "
+            "donors to provide fresh blood at Role 2E. ABO/Rh is the blood-group compatibility "
+            "system (for example O-, A+, B-); some units cannot be used across groups. "
+            "Donor attrition means the available donor pool falls over time from loss, illness, "
+            "rotation or other attrition.\n\n"
             "The two switches are on/off only — their **magnitudes** are set here: how many "
             "pre-typed donors each Role 2E starts with, and what fraction of that pool is lost "
             "per day. Accepted ranges: donor pool **10–1000**, attrition **0–50 %/day**, "
@@ -130,11 +136,11 @@ def render_twin_dashboard(api_url, assigned_echelon=None, view_all=False):
             if bm_data:
                 dist_c, proj_c = st.columns([1, 2])
                 with dist_c:
-                    st.markdown("**ABO/Rh distribution used**")
+                    st.markdown("**Known groups not covered by the pool assumption**")
                     st.dataframe(
                         pd.DataFrame(
-                            [{"Group": g, "Share of donors": f"{share * 100:.0f}%"}
-                             for g, share in bm_data["blood_group_distribution"].items()]
+                            [{"Group": g, "Share": f"{share * 100:.0f}%"}
+                             for g, share in bm_data["known_uncovered_groups"].items()]
                         ),
                         use_container_width=True, hide_index=True,
                     )
@@ -157,6 +163,36 @@ def render_twin_dashboard(api_url, assigned_echelon=None, view_all=False):
                     f"flat inflow {bm_data['inputs']['wbb_units_per_day']} units/day."
                 )
 
+    with st.expander("Phased / planned operations"):
+        st.caption(
+            "Enter relative casualty intensity by phase. These values are what-if planning "
+            "inputs; they do not import or replace an approved operational order."
+        )
+        phase_rows = []
+        for index in range(3):
+            c1, c2, c3 = st.columns(3)
+            start_day = c1.number_input(
+                f"Phase {index + 1} start day", 1, int(days), min(1 + index * 10, int(days)),
+                key=f"phase_{index}_start",
+            )
+            duration = c2.number_input(
+                f"Phase {index + 1} duration (days)", 1, int(days), min(10, int(days)),
+                key=f"phase_{index}_duration",
+            )
+            multiplier = c3.number_input(
+                f"Phase {index + 1} casualty multiplier", 0.1, 10.0, 1.0,
+                step=0.1, key=f"phase_{index}_mult",
+            )
+            phase_rows.append({
+                "start_h": (start_day - 1) * 24,
+                "end_h": min(days * 24, (start_day - 1) * 24 + duration * 24),
+                "casualty_multiplier": multiplier,
+            })
+        if st.checkbox("Apply phased casualty plan", value=False, key="apply_phased_plan"):
+            phased_plan_json = json.dumps(phase_rows)
+        else:
+            phased_plan_json = None
+
     if st.button("Run static vs dynamic simulation", key="run_twin_simulation"):
         params = {
             "theatre_casualties_per_day": int(casualties),
@@ -171,6 +207,8 @@ def render_twin_dashboard(api_url, assigned_echelon=None, view_all=False):
             "donor_pool_init": int(donor_pool),
             "donor_attrition_rate": attrition_pct / 100,
         }
+        if phased_plan_json:
+            params["phased_plan"] = phased_plan_json
         if surge_hours == "At hour 72":
             params.update(surge_start_h=72, surge_mult=2.5)
         elif surge_hours == "At hour 240":
@@ -252,9 +290,12 @@ def render_twin_dashboard(api_url, assigned_echelon=None, view_all=False):
     # ── Hours-of-Supply snapshot across the theatre (simulator output) ──
     st.divider()
     st.subheader("Synthetic Hours-of-Supply by node (simulator)")
-    hos_col1, hos_col2 = st.columns([1, 2])
-    hos_hour = hos_col1.slider("Snapshot hour", 0, 719, 96, step=1)
-    hos_level = hos_col2.selectbox(
+    hos_col1, hos_col2, hos_col3 = st.columns([1, 1, 2])
+    snapshot_day = hos_col1.number_input("Snapshot day", 1, 60, 5, step=1)
+    snapshot_hour = hos_col2.number_input("Hour in day (0–23)", 0, 23, 0, step=1)
+    hos_hour = (snapshot_day - 1) * 24 + snapshot_hour
+    hos_col2.caption(f"Absolute simulation hour: {hos_hour}")
+    hos_level = hos_col3.selectbox(
         "Echelon", ["All", "R1", "R2E", "R3"], index=0
     )
     if st.button("Load HoS snapshot", key="load_twin_hos"):

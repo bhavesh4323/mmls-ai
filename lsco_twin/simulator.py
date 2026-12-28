@@ -57,12 +57,22 @@ def run(cfg: Config, policy: str = "dynamic", world: World = None):
     transit = np.zeros((N, K))
     unmet, stock_hist = np.zeros((T, N, K)), np.zeros((T, N, K), dtype=np.float32)
     rate_hist = np.zeros((T, N, K), dtype=np.float32); rate = planned.copy()
+    active_donors = None
+    if cfg.use_donor_attrition:
+        active_donors = np.full(len(w.idx["R2E"]), cfg.donor_pool_init, dtype=float)
     for t in range(T):
         stock += pipe[t]; transit -= pipe_nom[t]; transit = np.maximum(transit, 0)
         stock[0] += wh_in_h
         if t == cfg.depot_loss_h: stock[1] = 0.0                         # depot struck
-        if cfg.wbb_units_per_day > 0 and t % 24 == 0:
-            stock[w.idx["R2E"], blood_k] += cfg.wbb_units_per_day         # walking blood bank (Nye benchmark)
+        if t % 24 == 0:
+            if active_donors is not None:
+                usable_fraction = 0.97 if cfg.use_blood_grouping else 1.0
+                units = active_donors * usable_fraction
+                stock[w.idx["R2E"], blood_k] += units[:, None]
+                active_donors *= (1.0 - cfg.donor_attrition_rate)
+            elif cfg.wbb_units_per_day > 0:
+                usable_fraction = 0.97 if cfg.use_blood_grouping else 1.0
+                stock[w.idx["R2E"], blood_k] += cfg.wbb_units_per_day * usable_fraction
         if blood_k and cfg.blood_spoil_h > 0:
             stock[np.ix_(fwd, blood_k)] *= (1.0 - cfg.blood_spoil_h)      # short shelf life wastage
         if t == cfg.cold_chain_loss_h and blood_k:

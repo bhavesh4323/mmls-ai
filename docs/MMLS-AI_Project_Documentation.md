@@ -47,19 +47,32 @@ National Warehouse (WH) → Theatre Depot (DEP) → Role 3 Hospital (R3)
 - **Role 2E (R2E):** Forward surgical team — emergency surgeries, blood transfusions, anaesthesia.
 - **Role 3 (R3):** Combat support hospital — definitive surgery, intensive care, larger stockholdings.
 
-MMLS-AI tracks every item at every echelon, logs who used what and when, uses AI to predict future demand, and runs a digital-twin simulation to test whether your supply plan will survive a 30-day combat scenario with casualty surges, depot losses, and cold-chain failures.
+MMLS-AI tracks every item at every echelon, logs who used what and when, uses Artificial Intelligence (AI) to predict future demand, and runs a digital-twin simulation to test whether your supply plan will survive a 30-day combat scenario with casualty surges, depot losses, and cold-chain failures.
+
+### Hours-of-Supply tiers
+
+| Tier | Remaining supply | Meaning |
+|---|---|---|
+| GREEN | 24 hours or more | Safe; monitor |
+| TEAL | 12 to less than 24 hours | Adequate; prepare resupply |
+| AMBER | 6 to less than 12 hours | Getting low; escalate |
+| RED | 2 to less than 6 hours | Critical; emergency resupply |
+| PURPLE | Less than 2 hours | Almost out; commander alert |
+
+If a current consumption rate is unavailable or zero, MMLS-AI shows **No usage data** instead of a false GREEN/unlimited result.
 
 ### What are the main features?
 
 | Feature | What it does |
 |---|---|
-| **Live Inventory** | Real-time stock levels for every medical item, with AI-calculated hours-of-supply and low-stock alerts |
+| **Live Inventory** | Real-time stock levels for every medical item, with Artificial Intelligence (AI)-calculated hours-of-supply and low-stock alerts |
 | **Item Search & Registration** | Search for an item by name, auto-look it up in BST NSN catalog / FDA / Wikipedia, and register new items into the system |
 | **Usage Recording** | Log every time an item is used — decrements stock, writes an audit entry, fires low-stock alerts |
-| **XGBoost Forecast** | AI demand prediction per item based on operational tempo and triage mix (T1/T2/T3 casualty ratios) |
-| **LSTM Surge Detection** | Deep learning model that detects consumption trend spikes (MASCAL / mass-casualty surges) over 48 hours |
+| **XGBoost Forecast** | Artificial Intelligence (AI) demand prediction per item based on operational tempo and the T1 Immediate / T2 Urgent / T3 Minor triage mix |
+| **LSTM Surge Detection** | A Long Short-Term Memory model built with plain Python/NumPy (no server TensorFlow) that detects consumption trend spikes (mass-casualty surges) over 48 hours |
 | **Hours of Supply** | Color-coded dashboard showing how many hours each item will last at current consumption rates |
-| **Cross-Echelon Map** | Geographic view of the supply chain nodes and resupply pipeline |
+| **Centralised reorder and requests** | A centralised reorder/request workflow that connects medics directly to Role 3; approval credits stock and writes an audit entry |
+| **Cross-Echelon Map** | Abstracted node map showing planning-constant node positions, live stock status, worst-item tier, item counts, average HoS, and the resupply pipeline |
 | **Validation Scenarios** | Automated tests that verify low-stock alerts, surge detection, and controlled-drug auditing work correctly |
 | **Audit Log** | Role-scoped audit trail of usage events — who, what, when, how much — with CSV export for controlled-drug accountability |
 | **Digital Twin (LSCO)** | A 30-day synthetic simulation comparing static vs dynamic resupply policies, with casualty surges, cold-chain failures, blood spoilage, depot strikes, and DDIL (Degraded, Disrupted, Interrupted, and Limited) logistics loss |
@@ -77,6 +90,8 @@ When you open the dashboard, you see:
 - A login card with **Username** and **Password** fields
 - A green **"🔐 Secure Login"** button
 
+After login, the header shows the username and colored role badge and contains a **Logout** button.
+
 ### The Three Roles
 
 The system has three user roles, each with different access levels:
@@ -92,7 +107,7 @@ The system has three user roles, each with different access levels:
 ### How role filtering works
 
 - **Medics (Role 1):** See Role 1 inventory, forecasts, hours of supply, scanner items, and audit events.
-- **Surgeons (Role 2):** See Role 2 inventory and the same role-scoped operational data.
+- **Surgeons (Role 2):** See Role 2 inventory and role-scoped operational data. A **Role 1 inventory (read-only)** expander provides upstream awareness of supplies at the preceding echelon; Role 2 users cannot edit Role 1 records.
 - **Logisticians (Role 3):** See all echelons, including cross-echelon views and audit events.
 
 A prominent **CURRENT ROLE / INVENTORY VIEW** banner stays visible beneath the dashboard title.
@@ -107,11 +122,11 @@ applied in the dashboard UI; it is not server-side authentication (see Known Lim
 3. If correct: you enter the dashboard
 4. If wrong: you see **"Invalid username or password"** in red
 
+**What you see after login:** The dashboard header shows your username with a colored badge (green for Medic, blue for Surgeon, gold for Logistician) and a Logout button.
+
 **To log out:**
 1. Click the **"Logout"** button in the top-right card (shows "Logged in as {username}" with a colored role badge)
 2. You return to the login screen
-
-**What you see after login:** The dashboard header shows your username with a colored badge (green for Medic, blue for Surgeon, gold for Logistician) and a Logout button.
 
 ---
 
@@ -134,7 +149,7 @@ At the top of the dashboard (after login), you see four KPI (Key Performance Ind
 
 ### Purpose
 
-Shows the live medical-consumables inventory assigned to your echelon. Role 1 and Role 2 do not see another role's actual inventory; Role 3 can see all echelons. Every visible item's stock level, hours-of-supply tier, category, NSN (National Stock Number), and clinical reference is displayed in one table.
+Shows the live medical-consumables inventory assigned to your echelon. Role 1 and Role 2 do not see another role's actual inventory; Role 3 can see all echelons. Every visible item's stock level, hours-of-supply tier, category, NATO Stock Number (NSN), and clinical reference is displayed in one table.
 
 ### Buttons
 
@@ -153,10 +168,10 @@ Role 3 sees all allocation columns.
 | Column | Meaning |
 |---|---|
 | **Cat #** | Catalog number |
-| **CATEGORY** | Type of item (e.g., Analgesia, Dressing, Blood, Haemorrhage Control) |
+| **CATEGORY** | Type of item |
 | **ITEM / DESCRIPTION** | Full name of the medical item |
 | **NSN** | NATO Stock Number — the unique identifier for this item in the NATO supply system |
-| **UNIT** | Unit of measure (ea, ml, etc.) |
+| **UNIT** | Unit of measure |
 | **Role 1 (BAS)** | Standard quantity for a Battalion Aid Station |
 | **Role 2 (FSE)** | Standard quantity for a Forward Surgical Element |
 | **Role 2+ (E-FST)** | Enhanced quantity for an Enhanced Forward Surgical Team |
@@ -166,7 +181,9 @@ Role 3 sees all allocation columns.
 | **CONTENTS / SPECIFICATION** | What's in the package |
 | **CoTCCC / Clinical Ref** | Committee on Tactical Combat Casualty Care reference |
 | **Sterile?** | Whether the item is sterile |
-| **NOTES / PROCUREMENT** | Procurement notes, including AI metrics like "[🔴 LOW STOCK \| HoS: 12.3h (GREEN) \| 🔒 Controlled]" |
+| **NOTES / PROCUREMENT** | Human-maintained procurement and clinical notes |
+| **SYSTEM / AI METRICS** | System-generated low-stock, HoS, and tier metrics |
+| **CONTROLLED** | Visible controlled-drug badge beside the item description |
 | **HoS Tier** | Hours-of-Supply tier — color-coded (see Section 13) |
 
 **What the AI metrics appended to notes mean:**
@@ -190,6 +207,8 @@ When you click **"🗑️ Delete Items"**:
 4. Delete mode turns off and the table refreshes
 
 **If you click Confirm with nothing selected:** You see **"No items selected."**
+
+**To exit safely:** Click **"✖ Exit Delete Mode"**. This leaves delete mode and deletes no items. The Delete Items button can also toggle the mode off, but the explicit Exit button is the preferred cancellation action.
 
 **Real-life scenario:** A logistician discovers that item ITM016 (Cric Kit) has been replaced by a newer version with a different NSN. They enter delete mode, check the old item, confirm deletion, and then use the Medicine Search tab to register the new version.
 
@@ -322,6 +341,8 @@ Role 1 and Role 2 registrations are assigned to the signed-in role. Role 3 can c
 
 Uses a trained **XGBoost machine learning model** to predict how fast each medical consumable will be consumed, based on the expected operational situation. This helps you plan resupply before you run out.
 
+The chart feature is presented in plain language: XGBoost estimates demand for each item from operational tempo and T1 Immediate / T2 Urgent / T3 Minor casualty proportions. It does not require clinical staff to interpret a model feature name.
+
 ### Inputs (Sliders)
 
 | Slider | Range | Default | What It Controls |
@@ -345,6 +366,7 @@ Uses a trained **XGBoost machine learning model** to predict how fast each medic
 ### Output
 
 After clicking **"🤖 Run XGBoost Forecast"**, you see two things:
+The chart has a **Chart view** toggle: Predicted consumption rate (default) or **Hours of Supply (HoS)**.
 
 **1. Horizontal Bar Chart — "Predicted Consumption"**
 - One bar per item, showing the predicted consumption rate (units/hour)
@@ -375,12 +397,12 @@ After clicking **"🤖 Run XGBoost Forecast"**, you see two things:
 
 ### Purpose
 
-Runs the trained **LSTM (Long Short-Term Memory) neural network** on the **live audit trail** to detect consumption trend spikes (MASCAL / mass-casualty surges) over the last 48 hours. New scans change the chart immediately — this tab is live, not a replay.
+Runs the trained **LSTM (Long Short-Term Memory) neural network** on the **live audit trail** to detect consumption trend spikes (mass-casualty / MASCAL surges) over the last 48 hours. New scans change the chart immediately — this tab is live, not a replay.
 
 ### How It Works Live
 
 - **Actual (blue solid):** units used per hour for the selected item, bucketed from live `/audit_log` SCAN events (UTC, last 48 hours).
-- **LSTM Predicted (red dashed):** the trained Keras LSTM (32 units, 6-hour lookback), exported to `lstm_weights.npz` and run in **pure numpy** on that live series — no TensorFlow needed on the server. One-step-ahead: the previous 6 scaled hours predict the next hour.
+- **LSTM Predicted (red dashed):** the trained Keras LSTM (32 units, 6-hour lookback), exported to `lstm_weights.npz` and run with plain Python/NumPy on that live series — no TensorFlow needed on the server. One-step-ahead: the previous 6 scaled hours predict the next hour.
 - **Inventory baseline (gray dotted):** the item's `avg_consumption_per_hour` from `/inventory`.
 - **Item selector:** defaults to the item with the most recorded SCAN events; any live inventory item can be chosen.
 
@@ -399,13 +421,15 @@ Runs the trained **LSTM (Long Short-Term Memory) neural network** on the **live 
 
 **3. Validation Expander — "Offline validation — recorded MASCAL surge at H+24"**
 
-Replays the same numpy LSTM on the recorded tourniquet surge (`lstm_actual.npy`, `lstm_preds.npy`, `lstm_hours.npy`): baseline 8.2 u/hr, 37.4 u/hr after H24, predictions catch up by H30 (~6 h lag). Metrics: **Validation R² 0.7896**, **Validation MSE 44.0040**, with the "MASCAL Surge →" marker at hour 24.
+Replays the same plain Python/NumPy LSTM on the recorded tourniquet surge (`lstm_actual.npy`, `lstm_preds.npy`, `lstm_hours.npy`): baseline 8.2 u/hr, 37.4 u/hr after H24, predictions catch up by H30 (~6 h lag). Metrics: **Validation R² 0.7896**, **Validation MSE 44.0040**, with the "MASCAL Surge →" marker at hour 24.
 
 **Model domain note:** the LSTM was trained on tourniquet-scale consumption (8–38 u/hr). On low-rate live items the forecast shows its learned baseline reacting to upward spikes; the accuracy benchmarks are the validation figures above.
 
 **If model artefacts are missing:** "⚠️ Model artefact missing: `lstm_weights.npz` / `lstm_scaler.pkl` — run Streamlit from the project root; both ship with the repo."
 
-**Real-life scenario:** A logistician scans a used pack (or the automated self-test runs). The spike appears in the blue live trace within the hour and the LSTM next-hour forecast rises — an early warning to pre-position extra stock at Role 1 stations before the surge fully develops.
+**Warning chain:** the one-hour LSTM forecast is a short-term surge indicator, not a stand-alone warning. Combine it with the current HoS tier, low-stock alerts, the XGBoost demand forecast, and digital-twin scenarios before making a resupply decision.
+
+**Real-life scenario:** A logistician scans a used pack (or the automated self-test runs). The spike appears in the blue live trace within the hour and the LSTM next-hour forecast rises. The team then checks HoS tiers, low-stock alerts, XGBoost, and the twin before pre-positioning stock.
 
 ---
 
@@ -442,6 +466,8 @@ Each card shows how many items fall into that tier.
 
 **Real-life scenario:** A medic opens the Hours of Supply tab and sees the PURPLE card shows 2 — two items have less than 2 hours of supply. Looking at the chart, they see Morphine (0.5h) and Ketamine (1.2h) in purple. Both are critical pain medications. They immediately request resupply from the forward surgical team.
 
+**Centralised resupply and configurable thresholds:** The Hours of Supply tab displays reorder settings for Role 1, Role 2, and Role 3. Users can set each echelon's reorder-point and target hours. The dashboard sends these values to `/hours_of_supply`, calculates a suggested quantity, and creates a PENDING request for Role 3. Approval credits stock and writes an audit entry; rejection does not.
+
 ---
 
 ## 9. Tab 6: 🗺️ Cross-Echelon Map
@@ -450,16 +476,17 @@ Each card shows how many items fall into that tier.
 
 ### Purpose
 
-Shows a geographic view of the supply chain — where the medical facilities are, their supply status, and what resupply is in transit.
+Shows an **abstracted node map** of the supply chain — a planning view of node stock status and resupply flow. Node coordinates are declared planning constants, not surveyed or live geography.
 
 ### What You See (No Buttons — Auto-Loaded)
 
-**Left Side: Geographic Map**
+**Left Side: Abstracted Node Map**
 - A world map with three markers:
   - **R1-ALPHA** (Role 1 — front line) — colored by its average hours-of-supply tier
   - **R2-BRAVO** (Role 2 — forward surgical team) — colored by its tier
   - **R3-CHARLIE** (Role 3 — combat support hospital) — colored by its tier
-- Grey lines connecting the nodes, showing the supply chain flow
+- Grey lines connect supply-chain nodes.
+- Dashed red/amber lines show casualty evacuation flow: R1 → R2E uses the twin baseline 4-hour leg and R1 → R3 uses the 16-hour leg; the twin's evacuation multiplier scales these timings.
 - Hover over a marker to see: node name, role, average hours of supply, tier
 
 **Right Side: Node Status Cards**
@@ -469,12 +496,12 @@ Shows a geographic view of the supply chain — where the medical facilities are
 **Below: Resupply Pipeline (live)**
 - **📦 Awaiting approval** — live `PENDING` entries from `GET /resupply_requests` (medic sent a reorder from the Hours of Supply tab), routed R3-CHARLIE → the requesting echelon (Depot → R3-CHARLIE for Role 3 items).
 - **🚨 Reorder suggested** — live items with `needs_reorder` from `/hours_of_supply` that have no pending request yet, with the policy's `suggested_qty` and current hours left.
-- **📥 Delivered / ✖ Rejected** — decided requests (`decided_at`, `decided_by`); approval credits the stock.
+- **✅ Approved / ✖ Rejected** — decided requests (`decided_at`, `decided_by`). Approval credits the stock; there is no separate physical-delivery confirmation step.
 - Pending requests sort first, then suggestions, then decided entries; capped at 8 cards. When nothing is open: "pipeline clear".
 
 **Note:** Node coordinates and personnel are declared `NODE_LAYOUT` constants (a notional theatre layout, replaceable with surveyed coordinates — see the tab's expander). Item counts, average HoS, tier, worst item and the whole Resupply Pipeline are computed live from `/hours_of_supply` and `/resupply_requests`.
 
-**Real-life scenario:** A logistician checks the map and sees R1-ALPHA purple (an item at 0h). The live pipeline shows "🚨 Reorder suggested x48" for that item; once the medic sends the request it becomes "📦 Awaiting approval", and after Role 3 approves it shows "📥 Delivered" with the stock credited — the whole reorder loop visible on one screen.
+**Real-life scenario:** A logistician checks the map and sees R1-ALPHA purple (an item at 0h). The live pipeline shows "🚨 Reorder suggested x48" for that item; once the medic sends the request it becomes "📦 Awaiting approval", and after Role 3 approves it shows "✅ Approved" with the stock credited — the whole reorder loop visible on one screen.
 
 ---
 
@@ -490,9 +517,9 @@ Automated test scenarios that verify the system's alerts, AI predictions, and au
 
 #### Scenario 1: Low Stock Alert
 
-**Button:** **"▶️ Run Scenario 1"**
+**Button:** **"▶️ Scenario 1: Live usage and low-stock check"**
 
-**What it does:** Simulates 12 tourniquet uses (item ITM004, CAT Tourniquet) by repeatedly calling the /scan endpoint. A progress bar shows the simulation running.
+**What it does:** Uses the live-item selector and repeatedly calls `/scan` for 12 uses of the chosen live inventory item. A progress bar shows the simulation. A warning states that real stock is consumed.
 
 **Output:**
 - A results table showing each use:
@@ -509,9 +536,11 @@ Automated test scenarios that verify the system's alerts, AI predictions, and au
 
 **Inputs:** Four sliders (same as XGBoost Forecast): Operational Tempo, T1 Severe, T2 Moderate, T3 Minor
 
-**Button:** **"▶️ Run MASCAL Forecast"**
+**Button:** **"▶️ Scenario 2: Surge and resupply forecast"**
 
 **What it does:** Runs the XGBoost forecast with the given parameters, then checks if any items are predicted to enter RED or PURPLE tiers.
+
+If no item enters RED/PURPLE, the interface shows **"No items reached RED/PURPLE"**.
 
 **Output:**
 - Horizontal bar chart of all items, colored by tier
@@ -522,9 +551,9 @@ Automated test scenarios that verify the system's alerts, AI predictions, and au
 
 #### Scenario 3: Controlled Drug Audit
 
-**Button:** **"▶️ Run Scenario 3"**
+**Button:** **"▶️ Scenario 3: Controlled-drug audit check"**
 
-**What it does:** Simulates 5 morphine uses (ITM001, Morphine 10mg/ml) by 5 different named clinicians, then checks the audit log to verify all uses were recorded.
+**What it does:** Uses the live-item selector, simulates 5 uses by named clinicians, then checks the audit log to verify all uses were recorded. A warning states that real stock is consumed.
 
 **Output:**
 - A results table:
@@ -537,6 +566,34 @@ Automated test scenarios that verify the system's alerts, AI predictions, and au
   - **"✅ PASS — All N morphine uses recorded in audit log"** (green success)
 
 **Real-life meaning:** Morphine is a controlled drug. In military medicine, every dose must be accounted for — who gave it, who received it, when, and how much. This test confirms the system maintains a complete, traceable audit trail. If it fails, there's a gap in controlled-drug accountability.
+
+---
+
+### Audit Event Types
+
+`SCAN` is the usage-entry event type written by `POST /scan`.
+
+`POST /clinical_event` supports these 15 clinical event types:
+
+| Event type | Meaning |
+|---|---|
+| GSW | Gunshot wound |
+| BLAST | Blast event |
+| HAEMORRHAGE | Haemorrhage |
+| INTUBATION | Intubation |
+| BURN_MINOR | Minor burn |
+| BURN_MAJOR | Major burn |
+| FRACTURE | Fracture |
+| CARDIAC | Cardiac event |
+| ANAPHYLAXIS | Anaphylaxis |
+| CRUSH | Crush injury |
+| AMPUTATION | Amputation |
+| CHEST_TRAUMA | Chest trauma |
+| TBI | Traumatic brain injury |
+| CBRN | Chemical, biological, radiological or nuclear event |
+| POLYTRAUMA | Polytrauma |
+
+Each clinical event decrements the item quantities mapped in `app.py` and creates a separate audit row for each updated item.
 
 ---
 
@@ -554,6 +611,8 @@ Shows usage events for inventory visible to your role. Role 1 and Role 2 see the
 |---|---|
 | **🔄 Refresh** | Reloads the audit log from the API |
 | **"📥 Download CSV"** (green) | Downloads the audit log as a CSV file named `audit_log.csv` |
+
+The **"➕ Register a clinical event"** expander submits the selected event type and recorder name to `POST /clinical_event`. The API updates mapped inventory items and writes audit rows. This provides reconciliation visibility for clinical-event use, but the system does not yet prove that every clinical event was logged by field staff.
 
 ### What You See
 
@@ -614,8 +673,9 @@ can see all echelons.
 | **Cold-chain failure at Role 2E (hour 120)** | Checkbox | — | Off | If checked, the cold storage at all Role 2E facilities fails at hour 120, destroying all blood and temperature-sensitive items there |
 | **Walking blood bank (units/day per R2E)** | Slider | 0–120 | 0 | How many fresh blood units per day each Role 2E receives from walking donors |
 | **Theatre depot struck (hour 168)** | Checkbox | — | Off | If checked, the theatre depot is destroyed at hour 168, cutting off the main supply line |
-| **Enable ABO/Rh blood group constraints** | Checkbox | — | Off | Would limit walking blood bank output by blood type compatibility (see Known Limitations) |
-| **Enable donor pool attrition** | Checkbox | — | Off | Would model donor loss from casualties, rotation, and illness over time (see Known Limitations) |
+| **Enable ABO/Rh blood group constraints** | Checkbox | — | Off | Applies a 97% usable-fraction assumption to the configured blood inflow |
+| **Enable donor pool attrition** | Checkbox | — | Off | Replaces flat inflow with a donor pool that decays by the configured daily attrition rate |
+| **Phased / planned operations** | Three phase rows | Start day, duration, casualty multiplier | None | Optionally applies per-phase casualty intensity within the simulation; this is manual planning input, not an imported approved plan |
 
 **Button:**
 
@@ -644,7 +704,7 @@ can see all echelons.
 
 6. **Bar chart — "Dynamic-policy fill rate by echelon"**: Shows fill rate by role (R1, R2E, R3). Helps you see which echelon is struggling most.
 
-**Real-life scenario:** A logistician wants to test whether their current supply plan will hold up during a planned 30-day operation with 2,000 casualties/day and a surge at hour 72. They set the parameters and click Run. The simulation shows that blood units stock out on day 2 under the static policy but the dynamic policy maintains a 99.7% fill rate. They also enable the cold-chain failure at hour 120 and re-run — now the dynamic policy also shows blood stockouts, suggesting they need a backup blood supply plan.
+**Real-life scenario:** A logistician wants to test a planned 30-day scenario with 2,000 casualties/day and a surge at hour 72. The twin accepts scenario parameters (and optional phase multipliers); it does not import or validate a separate operational plan document. They set the parameters and click Run. The simulation shows whether the static or dynamic policy performs better under the supplied assumptions.
 
 ### Section B: Hours-of-Supply Snapshot
 
@@ -652,7 +712,8 @@ can see all echelons.
 
 | Control | Type | What It Does |
 |---|---|---|
-| **Snapshot hour** | Slider (0–719) | Which hour of the simulation to view (default 96 = day 4) |
+| **Snapshot day** | Number input (1–60) | Which simulation day to view |
+| **Hour in day** | Number input (0–23) | Which hour within that day to view; the interface also shows the absolute simulation hour |
 | **Echelon** | Selectbox (All/R1/R2E/R3) | Filter by echelon level |
 
 **Button:**
@@ -761,9 +822,11 @@ This is expected behavior — the results are still statistically valid.
 
 The tier system is the backbone of the entire application. Every item at every echelon is assigned a tier based on how many hours of supply remain:
 
+If the consumption rate is zero, the API returns **No usage data** and no HoS tier rather than assigning 999 hours/Green. This avoids a false safety result when no usage information exists.
+
 | Tier | Hours of Supply | Color | What It Means | Recommended Action |
 |---|---|---|---|---|
-| **GREEN** | 24+ hours (or unlimited) | 🟢 Green | Safe — plenty of supply | Monitor (full readiness) |
+| **GREEN** | 24+ hours | 🟢 Green | Safe — plenty of supply | Monitor (full readiness) |
 | **TEAL** | 12–24 hours | 🔵 Teal | Adequate but watch | Draft resupply for logistician review (12–24h) |
 | **AMBER** | 6–12 hours | 🟠 Amber/Orange | Getting low | Escalate to FST commander / Medical Officer (6–12h) |
 | **RED** | 2–6 hours | 🔴 Red | Critical — will run out soon | Emergency resupply; Role 3 CO alerted (2–6h) |
@@ -793,10 +856,13 @@ The Flask API (`app.py`) runs on Render and provides all the data. Here's what e
 | `/` | GET | Health check — returns `{"status":"MMLS-AI API running","version":"2.0"}` | Render health check |
 | `/inventory` | GET | Returns all items with live HoS, tier, alert status, and expiry warning | Inventory tab, Search tab |
 | `/scan` | POST | Records item usage — decrements stock, writes audit entry | Search tab "Record Usage", Validation scenarios |
-| `/clinical_event` | POST | Records a clinical event (e.g., GSW, BLAST) — auto-decrements multiple items | Not exposed in dashboard (API only) |
+| `/clinical_event` | POST | Records a clinical event (e.g., GSW, BLAST) — auto-decrements multiple items | Audit Log clinical-event form |
 | `/forecast` | GET | Runs XGBoost prediction with given tempo/triage parameters | XGBoost Forecast tab, Validation Scenario 2 |
 | `/hours_of_supply` | GET | Returns HoS for every item | Hours of Supply tab |
 | `/audit_log` | GET | Returns last 100 audit events | Audit Log tab, Validation Scenario 3 |
+| `/resupply_request` | POST | Creates a PENDING centralised resupply request | Hours of Supply tab |
+| `/resupply_requests` | GET | Returns PENDING, APPROVED, or REJECTED requests | Approval queue and Cross-Echelon Map |
+| `/resupply_request/{id}/decision` | POST | Approves or rejects a request; approval credits stock and writes an audit entry | Role 3 approval queue |
 | `/register_item` | POST | Registers a new item in inventory | Search tab "Add to Inventory" |
 | `/delete_items` | POST | Deletes items by ID | Inventory tab "Delete Items" |
 | `/reset` | POST | Wipes all inventory and audit data | Not exposed in dashboard (API only) |
@@ -946,15 +1012,16 @@ These are important to know so you don't rely on features that don't work as exp
 
 1. **Monte Carlo run count is capped on free hosting.** The `/twin/monte-carlo` endpoint works correctly, but Render's free tier has limited compute time. If you request more runs than the server can complete within its time budget, it automatically reduces the run count and shows an info banner (e.g., "requested 50 runs, completed 20"). Results are still statistically valid — just with a smaller sample.
 
-2. **Blood grouping and donor attrition checkboxes have no effect.** The "Enable ABO/Rh blood group constraints" and "Enable donor pool attrition" checkboxes are sent to the API, but the backend silently ignores them. The simulator has no blood-grouping or donor-attrition logic implemented yet.
+2. **Blood-bank assumptions remain planning placeholders.** ABO/Rh grouping applies a 97% usable-fraction assumption and donor attrition applies a configured decaying donor pool; these are synthetic model inputs, not validated clinical factors.
 
 3. **Camera/QR scanning depends on the browser.** Camera scans require HTTPS and camera permission. If the camera is unavailable, use the item-code field or pick-from-list option.
 
 4. **Cross-Echelon Map coordinates are illustrative.** Item counts and hours-of-supply status use live inventory data, but the node locations are fixed planning coordinates, not GPS positions.
+6. **Fixed demo accounts:** user/personnel management is not implemented. The dashboard uses the three fixed accounts in the role table; assigning or editing personnel/echelons requires code/configuration changes.
 
-5. **LSTM is trained on a single recorded surge.** The live tab runs the trained LSTM on the real audit trail, but the model was trained on tourniquet-scale consumption (8–38 u/hr). On low-rate items its forecast sits at the learned baseline and reacts to upward spikes; it is a surge-trend indicator, not a per-item demand predictor (that is XGBoost's role).
+7. **LSTM is trained on a single recorded surge.** The live tab runs the trained LSTM on the real audit trail, but the model was trained on tourniquet-scale consumption (8–38 u/hr). On low-rate items its forecast sits at the learned baseline and reacts to upward spikes; it is a surge-trend indicator, not a per-item demand predictor (that is XGBoost's role).
 
-6. **`/reset` and `/clinical_event` are not accessible from the dashboard.** These API endpoints exist but no button in the dashboard UI calls them. They are only reachable via direct API calls.
+8. **`/reset` is not accessible from the dashboard.** It exists only as a direct API operation. `/clinical_event` is now exposed in the Audit Log clinical-event form.
 
 7. **No server-side authentication.** The login and role filters are client-side dashboard controls (the `USERS` dictionary in the dashboard). The API endpoints have no authentication — anyone who can reach the API URL can read or modify inventory, including the destructive `/reset` endpoint. Role filters improve dashboard visibility but do not protect the API from direct access.
 
@@ -997,6 +1064,7 @@ These are important to know so you don't rely on features that don't work as exp
 | **PURPLE** | Hours-of-Supply tier for less than 2 hours remaining |
 | **R1 / R2 / R2E / R3** | Role 1 / Role 2 / Role 2 Enhanced / Role 3 medical-care echelons |
 | **RED** | Hours-of-Supply tier for 2–6 hours remaining |
+| **SCAN** | Usage-entry event type written by `POST /scan` for an inventory use |
 | **T1 / T2 / T3** | Triage categories: immediate, urgent, and minor |
 | **TEAL** | Hours-of-Supply tier for 12–24 hours remaining |
 | **TXA** | Tranexamic Acid |

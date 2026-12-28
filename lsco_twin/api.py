@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import math
+import json
 
 import numpy as np
 from flask import Blueprint, current_app, jsonify, request
@@ -26,6 +27,11 @@ ALLOWED = {
     "order_fail_p": float,
     "wh_init_days": float,
     "seed": int,
+    "use_blood_grouping": lambda value: str(value).lower() in {"1", "true", "yes", "on"},
+    "use_donor_attrition": lambda value: str(value).lower() in {"1", "true", "yes", "on"},
+    "donor_pool_init": int,
+    "donor_attrition_rate": float,
+    "phased_plan": json.loads,
 }
 
 
@@ -58,14 +64,41 @@ def _cfg_from(args):
         raise ValueError("wh_init_days must be 0-365")
     if not 0 <= cfg.seed <= 2**32 - 1:
         raise ValueError("seed must be between 0 and 4294967295")
-    if not all(math.isfinite(float(value)) for value in values.values()):
+    if not 10 <= cfg.donor_pool_init <= 1000:
+        raise ValueError("donor_pool_init must be 10-1000")
+    if not 0 <= cfg.donor_attrition_rate <= 0.50:
+        raise ValueError("donor_attrition_rate must be 0-0.50")
+    if cfg.phased_plan:
+        if not isinstance(cfg.phased_plan, list):
+            raise ValueError("phased_plan must be a JSON list")
+        for phase in cfg.phased_plan:
+            if not isinstance(phase, dict):
+                raise ValueError("each phased_plan entry must be an object")
+            start_h = int(phase.get("start_h", 0))
+            end_h = int(phase.get("end_h", 0))
+            multiplier = float(phase.get("casualty_multiplier", 1))
+            if not 0 <= start_h < end_h <= cfg.T:
+                raise ValueError("phased_plan start/end hours must be inside the simulation")
+            if not 0.1 <= multiplier <= 10:
+                raise ValueError("phase casualty_multiplier must be 0.1-10")
+    if not all(
+        math.isfinite(float(value))
+        for key, value in values.items()
+        if key != "phased_plan"
+    ):
         raise ValueError("numeric parameters must be finite")
-    return cfg, tuple(sorted(values.items()))
+    cache_values = dict(values)
+    if "phased_plan" in cache_values:
+        cache_values["phased_plan"] = json.dumps(cache_values["phased_plan"], sort_keys=True)
+    return cfg, tuple(sorted(cache_values.items()))
 
 
 @lru_cache(maxsize=32)
 def _run_cached(key, policy):
-    return run(Config(**dict(key)), policy)
+    values = dict(key)
+    if "phased_plan" in values:
+        values["phased_plan"] = json.loads(values["phased_plan"])
+    return run(Config(**values), policy)
 
 
 def _parse_timestamp(value):
@@ -124,7 +157,7 @@ def _live_predictions(items, events, now, horizon_h):
             predicted_rate = baseline
         else:
             predicted_rate = max(short, long)
-        supply_hours = stock / predicted_rate if predicted_rate > 0 else 999.0
+        supply_hours = stock / predicted_rate if predicted_rate > 0 else None
         rows.append(
             {
                 "item_id": item_id,
@@ -135,14 +168,19 @@ def _live_predictions(items, events, now, horizon_h):
                 "predicted_rate": round(predicted_rate, 4),
                 "expected_qty": round(predicted_rate * horizon_h, 2),
                 "horizon_h": horizon_h,
-                "hours_of_supply": round(min(supply_hours, 999), 1),
-                "hos_tier": hos_tier(supply_hours),
+                "hours_of_supply": None if supply_hours is None else round(min(supply_hours, 999), 1),
+                "hos_tier": "NO_USAGE" if supply_hours is None else hos_tier(supply_hours),
                 "observed_consumption_72h": round(float(hourly.sum()), 2),
                 "predictor": "dynamic-ema-v1",
                 "source": "recent_audit_activity" if hourly.sum() else "inventory_baseline",
             }
         )
-    return sorted(rows, key=lambda row: row["hours_of_supply"])
+    return sorted(
+        rows,
+        key=lambda row: (
+            float("inf") if row["hours_of_supply"] is None else row["hours_of_supply"]
+        ),
+    )
 
 
 @twin_bp.get("/simulate")
@@ -204,6 +242,55 @@ def hos():
             raise ValueError("level must be R1, R2E, or R3")
         snapshot = result.hos_snapshot(hour, level)
         return jsonify(snapshot.sort_values("hos").head(limit).to_dict("records"))
+    except (ValueError, TypeError, OverflowError) as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@twin_bp.get("/blood-model")
+def blood_model():
+    try:
+        use_grouping = str(request.args.get("use_blood_grouping", "false")).lower() in {"1", "true", "yes", "on"}
+        use_attrition = str(request.args.get("use_donor_attrition", "false")).lower() in {"1", "true", "yes", "on"}
+        days = int(request.args.get("days", 30))
+        pool = int(request.args.get("donor_pool_init", 120))
+        attrition = float(request.args.get("donor_attrition_rate", 0.08))
+        wbb_units = float(request.args.get("wbb_units_per_day", 0))
+        if not 1 <= days <= 60:
+            raise ValueError("days must be 1-60")
+        if not 10 <= pool <= 1000:
+            raise ValueError("donor_pool_init must be 10-1000")
+        if not 0 <= attrition <= 0.50:
+            raise ValueError("donor_attrition_rate must be 0-0.50")
+        if not 0 <= wbb_units <= 200:
+            raise ValueError("wbb_units_per_day must be 0-200")
+
+        usable_fraction = 0.97 if use_grouping else 1.0
+        active = float(pool)
+        projection = []
+        for day in range(days):
+            if use_attrition:
+                active = active * (1.0 - attrition)
+            units = active if use_attrition else wbb_units
+            units_usable = units * usable_fraction
+            projection.append({
+                "day": day,
+                "active_donors": round(active, 1) if use_attrition else 0,
+                "units_usable": round(units_usable, 1),
+            })
+        return jsonify({
+            "classification": "synthetic blood-bank planning estimate",
+            "known_uncovered_groups": {"AB-": 0.01, "B-": 0.02},
+            "usable_fraction": usable_fraction,
+            "projection": projection,
+            "collection": {"units_per_donor": 1, "interval_h": 24},
+            "inputs": {
+                "donor_pool_init": pool,
+                "donor_attrition_rate": attrition,
+                "wbb_units_per_day": wbb_units,
+                "use_blood_grouping": use_grouping,
+                "use_donor_attrition": use_attrition,
+            },
+        })
     except (ValueError, TypeError, OverflowError) as exc:
         return jsonify({"error": str(exc)}), 400
 

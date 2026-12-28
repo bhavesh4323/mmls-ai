@@ -402,7 +402,7 @@ def _camera_scanner_html(api_url, qty, user, echelon):
     function row(k, v) {
       if (!v && v !== 0) return;
       var d = document.createElement('div'); d.style.margin = '2px 0';
-      var b = document.createElement('b'); b.textContent = k + ': ';
+      var b = document.createElement('b'); b.textContent = k + ' → ';
       d.appendChild(b); d.appendChild(document.createTextNode(v));
       box.appendChild(d);
     }
@@ -928,6 +928,17 @@ def show_dashboard():
                 </div>""", unsafe_allow_html=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
+    st.markdown(
+        "#### Hours-of-Supply tier overview\n"
+        "| Tier | Remaining hours | Meaning |\n"
+        "|---|---|---|\n"
+        "| GREEN | 24+ h | Safe / monitor |\n"
+        "| TEAL | 12–<24 h | Adequate; prepare resupply |\n"
+        "| AMBER | 6–<12 h | Getting low; escalate |\n"
+        "| RED | 2–<6 h | Critical; emergency resupply |\n"
+        "| PURPLE | <2 h | Almost out; commander alert |\n\n"
+        "No usage data is shown separately; it is not treated as GREEN."
+    )
 
     # Tabs
     if "Role 1" in role:
@@ -958,7 +969,7 @@ def show_dashboard():
         st.subheader("📦 Live Inventory ")
         
         # Action Buttons
-        col_ref, col_del, _ = st.columns([1, 1, 4])
+        col_ref, col_del, col_exit, _ = st.columns([1, 1, 1, 3])
         with col_ref:
             if st.button("🔄 Refresh", key="ref1"): st.rerun()
         with col_del:
@@ -966,6 +977,36 @@ def show_dashboard():
             if st.button("🗑️ Delete Items", key="del_mode"):
                 st.session_state.delete_mode = not st.session_state.delete_mode
                 st.rerun()
+        with col_exit:
+            if st.session_state.delete_mode and st.button("✖ Exit Delete Mode", key="exit_delete_mode"):
+                st.session_state.delete_mode = False
+                st.info("Delete mode exited. No items were deleted.")
+                st.rerun()
+        if "Role 2" in role:
+            with st.expander("Role 1 inventory (read-only)", expanded=False):
+                all_inventory = api_get("/inventory") or []
+                role1_inventory = [
+                    item for item in all_inventory
+                    if normalize_echelon(item.get("echelon")) == "Role1"
+                ]
+                if role1_inventory:
+                    st.dataframe(
+                        pd.DataFrame(role1_inventory)[[
+                            "item_id", "item_name", "current_stock",
+                            "hours_of_supply", "hos_tier", "controlled_drug",
+                        ]].rename(columns={
+                            "item_id": "Item ID",
+                            "item_name": "Item",
+                            "current_stock": "Stock",
+                            "hours_of_supply": "HoS (h)",
+                            "hos_tier": "Tier",
+                            "controlled_drug": "Controlled",
+                        }),
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+                else:
+                    st.info("No Role 1 inventory records are currently available.")
         
         # 1. Load the static Excel data instantly from cache
         excel_catalog = load_excel_catalog()
@@ -982,11 +1023,11 @@ def show_dashboard():
                 cat_data = excel_catalog.get(nsn, {})
                 
                 status = "🔴 LOW STOCK" if item.get("alert") else "🟢 OK"
-                hos = f"{float(item.get('hours_of_supply', 0)):.1f}h" if item.get("hours_of_supply") else "—"
+                hos_value = item.get("hours_of_supply")
+                hos = f"{float(hos_value):.1f}h" if hos_value is not None else "No usage data"
                 tier = item.get("hos_tier", "—")
-                controlled = " | 🔒 Controlled" if item.get("controlled_drug") else ""
-                
-                ai_metrics = f"[{status} | HoS: {hos} ({tier}){controlled}]"
+                controlled = "🔒 Controlled" if item.get("controlled_drug") else "—"
+                ai_metrics = f"[{status} | HoS: {hos} ({tier})]"
                 
                 ex_contents = cat_data.get("CONTENTS / SPECIFICATION", "—")
                 ex_notes = cat_data.get("NOTES / PROCUREMENT", "—")
@@ -1001,15 +1042,13 @@ def show_dashboard():
                 if pd.isna(raw_contents): raw_contents = "—"
                 if pd.isna(raw_notes): raw_notes = "—"
 
-                if raw_notes not in ["—", "", None]:
-                    final_notes = f"{ai_metrics} {raw_notes}"
-                else:
-                    final_notes = ai_metrics
+                procurement_notes = raw_notes
 
                 rows.append({
                     "Cat #": f"M{i+1}", 
                     "CATEGORY": item.get("category", "Other"),
                     "ITEM / DESCRIPTION": item.get("item_name", "—"),
+                    "CONTROLLED": controlled,
                     "NSN": nsn,
                     "UNIT": item.get("unit") if item.get("unit") else ex_unit, 
                     "Role 1 (BAS)": item.get("role1") or cat_data.get("Role 1 (BAS)", stk if ech == "Role1" else "—"),
@@ -1021,7 +1060,8 @@ def show_dashboard():
                     "CONTENTS / SPECIFICATION": raw_contents,
                     "CoTCCC / Clinical Ref": item.get("cotccc") if item.get("cotccc") else ex_cotccc,
                     "Sterile ?": item.get("sterile") if item.get("sterile") else ex_sterile,
-                    "NOTES / PROCUREMENT": final_notes,
+                    "NOTES / PROCUREMENT": procurement_notes,
+                    "SYSTEM / AI METRICS": ai_metrics,
                     "HoS Tier": tier 
                 })
                 
@@ -1750,17 +1790,24 @@ def show_dashboard():
         with tab3:
             _screen_help(
                 "xgboost",
-                "XGBoost estimates each visible item's consumption rate from operational tempo and "
-                "casualty mix. Bars are colored by the five Hours-of-Supply tiers: GREEN, TEAL, "
+                "XGBoost (eXtreme Gradient Boosting) estimates each visible item's consumption "
+                "rate from operational tempo and the T1/T2/T3 triage mix: T1 Immediate, T2 Urgent, "
+                "and T3 Minor casualties. Bars are colored by the five Hours-of-Supply tiers: GREEN, TEAL, "
                 "AMBER, RED, and PURPLE. Items are ordered from lowest to highest supply; bar length "
                 "shows predicted consumption rate. Hover for stock and forecast details.",
             )
-            st.subheader("XGBoost AI Demand Forecast")
+            st.subheader("XGBoost Artificial Intelligence (AI) Demand Forecast")
             c1,c2,c3,c4 = st.columns(4)
             with c1: tempo = st.slider("Operational Tempo",0.1,1.0,0.5,0.05)
             with c2: t1    = st.slider("T1 Severe",        0.0,0.5,0.2,0.05)
             with c3: t2    = st.slider("T2 Moderate",      0.0,0.4,0.2,0.05)
             with c4: t3    = st.slider("T3 Minor",         0.0,0.4,0.1,0.05)
+            chart_view = st.radio(
+                "Chart view",
+                ["Predicted consumption rate", "Hours of Supply (HoS)"],
+                horizontal=True,
+                key="xgb_chart_view",
+            )
             if st.button("🤖 Run XGBoost Forecast", use_container_width=True):
                 data = api_get(f"/forecast?operational_tempo={tempo}&t1={t1}&t2={t2}&t3={t3}")
                 if data and "predictions" in data:
@@ -1769,8 +1816,15 @@ def show_dashboard():
                     df_p["short_name"] = df_p["item_name"].apply(lambda x: x if len(str(x)) < 30 else str(x)[:27] + "...")
                     df_p["hos_tier"] = df_p["hos_tier"].str.upper()
                     df_p = df_p.sort_values(["hours_of_supply", "predicted_rate"], ascending=[True, False])
+                    chart_field = "hours_of_supply" if chart_view == "Hours of Supply (HoS)" else "predicted_rate"
+                    chart_title = (
+                        f"Hours of Supply — Tempo:{tempo} T1:{t1} T2:{t2} T3:{t3}"
+                        if chart_view == "Hours of Supply (HoS)"
+                        else f"Predicted Consumption — Tempo:{tempo} T1:{t1} T2:{t2} T3:{t3}"
+                    )
+                    chart_label = "HoS (hrs)" if chart_view == "Hours of Supply (HoS)" else "Rate (u/hr)"
                     fig = px.bar(df_p,
-                        x="predicted_rate", y="short_name", orientation="h",
+                        x=chart_field, y="short_name", orientation="h",
                         color="hos_tier",
                         category_orders={"hos_tier": ["PURPLE", "RED", "AMBER", "TEAL", "GREEN"]},
                         color_discrete_map={
@@ -1780,8 +1834,8 @@ def show_dashboard():
                             "RED": HOS_COLOR["RED"],
                             "PURPLE": HOS_COLOR["PURPLE"],
                         },
-                        title=f"Predicted Consumption — Tempo:{tempo} T1:{t1} T2:{t2} T3:{t3}",
-                        labels={"predicted_rate":"Rate (u/hr)", "short_name":"",
+                        title=chart_title,
+                        labels={chart_field: chart_label, "short_name":"",
                                 "hos_tier":"HoS Tier"},
                         hover_data={
                             "item_name": True,
@@ -1817,9 +1871,10 @@ def show_dashboard():
             st.subheader("LSTM Surge Trend Model — Live")
             st.caption(
                 "Actual = units used per hour for the selected item, bucketed live from the audit "
-                "trail. Predicted = the trained LSTM (32 units, 6-hour lookback) running in pure "
-                "numpy on that live series — no TensorFlow on the server. New scans change this "
-                "chart; the recorded MASCAL tourniquet validation is in the expander below."
+                "trail. Predicted = the trained Long Short-Term Memory (LSTM) model (32 units, "
+                "6-hour lookback), built with plain Python/NumPy and no TensorFlow on the server. "
+                "New scans change this chart; the recorded mass-casualty (MASCAL) tourniquet "
+                "validation is in the expander below."
             )
             logs = api_get("/audit_log") or []
             inv_rows = api_get("/inventory") or []
@@ -1879,6 +1934,11 @@ def show_dashboard():
                 with c3: st.metric("LSTM next-hour forecast", f"{max(next_hr, 0.0):.1f} u/hr")
                 with c4: st.metric("Purpose", "Surge Detection")
                 st.caption(
+                    "Warning chain: LSTM short-term surge → current HoS tier → low-stock alert "
+                    "→ XGBoost demand forecast → digital-twin scenario planning. The one-hour "
+                    "LSTM forecast is a short lead indicator, not a stand-alone resupply decision."
+                )
+                st.caption(
                     "Model trained on the recorded tourniquet MASCAL surge (8–38 u/hr): on "
                     "low-rate items the forecast shows its learned baseline reacting to upward "
                     "spikes. Accuracy benchmarks (R² 0.79) are in the validation expander below."
@@ -1923,7 +1983,8 @@ def show_dashboard():
                     with v2: st.metric("Validation MSE", f"{mser:.4f}")
                     with v3: st.metric("Surge lag", "~6h to catch up")
                     st.caption(
-                        "The same numpy LSTM, replayed on the recorded surge: baseline 8.2 u/hr, "
+                        "The same plain Python/NumPy LSTM, replayed on the recorded mass-casualty "
+                        "(MASCAL) surge: baseline 8.2 u/hr, "
                         "37.4 u/hr after H24; predictions catch up by H30. XGBoost predicts "
                         "per-item demand; the LSTM detects trend surges."
                     )
@@ -1939,8 +2000,25 @@ def show_dashboard():
             "see their echelon; Role 3 sees all echelons.",
         )
         st.subheader("Hours of Supply — Live Status")
-        hos_data = api_get("/hours_of_supply")
+        st.markdown("---")
+        st.subheader("📤 Resupply Requests")
+        policy1, policy2, policy3 = st.columns(3)
+        reorder_r1 = policy1.number_input("Role 1 reorder point (h)", 1, 168, 12, key="policy_reorder_r1")
+        target_r1 = policy1.number_input("Role 1 target (h)", 1, 168, 48, key="policy_target_r1")
+        reorder_r2 = policy2.number_input("Role 2 reorder point (h)", 1, 168, 12, key="policy_reorder_r2")
+        target_r2 = policy2.number_input("Role 2 target (h)", 1, 168, 48, key="policy_target_r2")
+        reorder_r3 = policy3.number_input("Role 3 reorder point (h)", 1, 168, 36, key="policy_reorder_r3")
+        target_r3 = policy3.number_input("Role 3 target (h)", 1, 168, 72, key="policy_target_r3")
+        hos_data = api_get(
+            "/hours_of_supply"
+            f"?reorder_r1_h={reorder_r1}&target_r1_h={target_r1}"
+            f"&reorder_r2_h={reorder_r2}&target_r2_h={target_r2}"
+            f"&reorder_r3_h={reorder_r3}&target_r3_h={target_r3}"
+        )
         if hos_data:
+            no_usage_count = sum(1 for item in hos_data if item.get("hos_tier") == "NO_USAGE")
+            if no_usage_count:
+                st.info(f"{no_usage_count} item(s) have no usage data; no HoS tier is assigned.")
             tier_counts = {}
             for item in hos_data:
                 t = item["hos_tier"]
@@ -1953,7 +2031,8 @@ def show_dashboard():
                       <h2 style='margin:4px 0;color:{HOS_COLOR[tier]}'>{tier_counts.get(tier,0)}</h2>
                     </div>""", unsafe_allow_html=True)
             st.markdown("<br>",unsafe_allow_html=True)
-            df_h = pd.DataFrame(hos_data).sort_values("hours_of_supply")
+            chart_rows = [item for item in hos_data if item.get("hours_of_supply") is not None]
+            df_h = pd.DataFrame(chart_rows, columns=hos_data[0].keys()).sort_values("hours_of_supply")
             colors = [HOS_COLOR.get(t,"#58a6ff") for t in df_h["hos_tier"]]
             fig = go.Figure()
             fig.add_trace(go.Bar(x=df_h["hours_of_supply"],y=df_h["item_name"],
@@ -1971,12 +2050,9 @@ def show_dashboard():
             st.plotly_chart(fig, use_container_width=True, config={'displayModeBar': False})
 
             # ── Resupply requests: how a medic reorders (mentor review item 2) ──
-            st.markdown("---")
-            st.subheader("📤 Resupply Requests")
             st.caption(
-                "The reorder policy is the digital twin's own, applied to live inventory: "
-                "**Role 1 / Role 2** reorder when hours of supply fall below **12h** and refill to "
-                "**48h**; **Role 3** reorders below **36h** and refills to **72h**. The suggested "
+                "The reorder policy is configurable above and applied to live inventory. "
+                "The suggested "
                 "quantity is `target hours × consumption rate − current stock − pending requests`, "
                 "so the medic never calculates it. A logistician (Role 3) approves or rejects; "
                 "approval credits the stock and writes an audit entry."
@@ -2075,7 +2151,7 @@ def show_dashboard():
                 "cross-echelon view is available only to Role 3. Map coordinates are illustrative, "
                 "not live GPS positions.",
             )
-            st.subheader("Cross-Echelon Supply Chain View")
+            st.subheader("Abstracted Node Map — Cross-Echelon Supply Chain View")
             st.caption("Multi-echelon visibility across Role 1, 2 and 3 facilities")
 
             # Declared theatre layout (mentor review item 7). There is no GPS feed:
@@ -2137,6 +2213,24 @@ def show_dashboard():
                         lon=[echelons[i]["lon"],echelons[i+1]["lon"]],
                         lat=[echelons[i]["lat"],echelons[i+1]["lat"]],
                         mode="lines",line=dict(width=2,color="#8b949e"),showlegend=False))
+                # Abstract casualty evacuation flow: delays match the twin baseline
+                # (R1→R2E 4h, R1→R3 16h) and are scaled by the twin evacuation factor.
+                r1, r2, r3 = echelons[0], echelons[1], echelons[2]
+                fig.add_trace(go.Scattergeo(
+                    lon=[r1["lon"], r2["lon"]],
+                    lat=[r1["lat"], r2["lat"]],
+                    mode="lines+text", line=dict(width=3, color="#f85149", dash="dot"),
+                    text=["", "Casualty evacuation · R1→R2E · baseline 4h"],
+                    textposition="middle right", name="Casualty evacuation",
+                    hovertemplate="Casualty evacuation R1 → R2E<br>Baseline delay: 4h<extra></extra>",
+                    showlegend=True))
+                fig.add_trace(go.Scattergeo(
+                    lon=[r1["lon"], r3["lon"]],
+                    lat=[r1["lat"], r3["lat"]],
+                    mode="lines", line=dict(width=2, color="#e3b341", dash="dot"),
+                    name="Evacuation R1→R3",
+                    hovertemplate="Casualty evacuation R1 → R3<br>Baseline delay: 16h<extra></extra>",
+                    showlegend=True))
                 fig.update_layout(
                     title="Echelon Supply Chain",title_font=dict(color="#ffffff", size=16),font=dict(color="#c9d1d9"),
                     geo=dict(showland=True,landcolor="#161b22",showocean=True,
@@ -2179,7 +2273,7 @@ def show_dashboard():
                 for req in reqs:
                     status = req.get("status", "PENDING")
                     icon = {"PENDING": "📦 Awaiting approval",
-                            "APPROVED": "📥 Delivered",
+                            "APPROVED": "✅ Approved",
                             "REJECTED": "✖ Rejected"}.get(status, esc(status))
                     dest = node_by_ech.get(req.get("echelon"), req.get("echelon", "?"))
                     src = "Depot" if req.get("echelon") == "Role3" else "R3-CHARLIE"
@@ -2221,18 +2315,30 @@ def show_dashboard():
                                     "Scenario 3 — Controlled Drug Audit",
                                     "🤖 Automated Self-Test (all items)"])
             with sc1:
-                st.markdown("**Deplete tourniquet stock until alert fires**")
-                st.info("Logs 12 tourniquet uses. Stock drops below threshold (10) → LOW STOCK alert fires.")
-                st.caption(
-                    "This scenario is a single-item demonstration (ITM004, hard-coded). To test the "
-                    "alert on **every** item without clicking per item, use the "
-                    "🤖 Automated Self-Test tab."
+                st.markdown("**Live usage and low-stock check**")
+                scenario_inventory = api_get("/inventory") or []
+                scenario_options = {
+                    f"{i['item_id']} — {i['item_name']}": i["item_id"]
+                    for i in scenario_inventory
+                }
+                sc1_item = st.selectbox(
+                    "Item to test",
+                    list(scenario_options),
+                    key="validation_scenario1_item",
+                ) if scenario_options else None
+                st.warning(
+                    "Consumes real stock in the configured database: this scenario calls "
+                    "`POST /scan` and records 12 live usage events."
                 )
-                if st.button("▶️ Run Scenario 1", use_container_width=True):
+                if st.button("▶️ Scenario 1: Live usage and low-stock check", use_container_width=True):
+                    if not sc1_item:
+                        st.error("No live inventory items are available.")
+                        st.stop()
+                    sc1_item_id = scenario_options[sc1_item]
                     results = []
                     prog = st.progress(0)
                     for i in range(12):
-                        r = api_post("/scan",{"item_id":"ITM004","quantity_used":1,"user":"Validator_01"})
+                        r = api_post("/scan",{"item_id":sc1_item_id,"quantity_used":1,"user":"Validator_01"})
                         if r:
                             results.append({"Use #":i+1,"Stock After":r.get("new_stock","—"),
                                             "Alert":r.get("alert",False),"Message":r.get("message","")})
@@ -2254,7 +2360,7 @@ def show_dashboard():
                 with c2:
                     s2t2 = st.slider("T2",0.0,0.4,0.2,0.05,key="s2t2")
                     s2t3 = st.slider("T3",0.0,0.4,0.1,0.05,key="s2t3")
-                if st.button("▶️ Run MASCAL Forecast", use_container_width=True):
+                if st.button("▶️ Scenario 2: Surge and resupply forecast", use_container_width=True):
                     data = api_get(f"/forecast?operational_tempo={s2t}&t1={s2t1}&t2={s2t2}&t3={s2t3}")
                     if data and "predictions" in data:
                         preds = data["predictions"]
@@ -2289,15 +2395,36 @@ def show_dashboard():
                             st.dataframe(crit[["item_name","predicted_rate","hours_of_supply","hos_tier"]],
                                          use_container_width=True)
                             st.success("✅ PASS — Surge correctly detected and tiered")
+                        else:
+                            st.info("No items reached RED/PURPLE")
 
             with sc3:
-                st.markdown("**Morphine audit — administer 5 times, verify audit trail**")
-                if st.button("▶️ Run Scenario 3", use_container_width=True):
+                st.markdown("**Controlled-drug audit — log 5 uses and verify audit trail**")
+                scenario_inventory = api_get("/inventory") or []
+                scenario_options = {
+                    f"{i['item_id']} — {i['item_name']}": i["item_id"]
+                    for i in scenario_inventory
+                }
+                sc3_item = st.selectbox(
+                    "Controlled or live item to test",
+                    list(scenario_options),
+                    key="validation_scenario3_item",
+                ) if scenario_options else None
+                st.warning(
+                    "Consumes real stock in the configured database: this scenario calls "
+                    "`POST /scan` five times and adds usage events to the audit trail."
+                )
+                if st.button("▶️ Scenario 3: Controlled-drug audit check", use_container_width=True):
+                    if not sc3_item:
+                        st.error("No live inventory items are available.")
+                        st.stop()
+                    sc3_item_id = scenario_options[sc3_item]
+                    sc3_item_name = sc3_item.split(" — ", 1)[1]
                     clinicians = ["CMT_Alpha","CMT_Bravo","FST_Nurse_01","CMT_Charlie","MO_01"]
                     results = []
                     prog = st.progress(0)
                     for i,clin in enumerate(clinicians):
-                        r = api_post("/scan",{"item_id":"ITM001","quantity_used":1,"user":clin})
+                        r = api_post("/scan",{"item_id":sc3_item_id,"quantity_used":1,"user":clin})
                         if r:
                             results.append({"#":i+1,"Clinician":clin,
                                             "Stock After":r.get("new_stock","—")})
@@ -2305,16 +2432,16 @@ def show_dashboard():
                         time.sleep(0.2)
                     st.dataframe(pd.DataFrame(results), use_container_width=True)
                     logs = api_get("/audit_log")
-                    morph = [l for l in logs if l.get("item_id")=="ITM001"] if logs else []
-                    st.markdown(f"**Morphine audit entries: {len(morph)}**")
-                    if morph:
-                        st.dataframe(pd.DataFrame(morph[:10]), use_container_width=True)
-                        st.success(f"✅ PASS — All {len(morph)} morphine uses recorded in audit log")
+                    audited = [l for l in logs if l.get("item_id")==sc3_item_id] if logs else []
+                    st.markdown(f"**{sc3_item_name} audit entries: {len(audited)}**")
+                    if audited:
+                        st.dataframe(pd.DataFrame(audited[:10]), use_container_width=True)
+                        st.success(f"✅ PASS — All {len(audited)} selected-item uses recorded in audit log")
 
             with sc4:
                 st.markdown("**Automated self-test — every check, every item, one click**")
                 st.caption(
-                    "Scenarios 1-3 above each test one hard-coded item (ITM004, ITM001). This "
+                    "Scenarios 1 and 3 now use a live-item selector. This "
                     "self-test loops over **all** items returned by `GET /inventory`, drives each "
                     "one down to its own `alert_threshold` through the real `POST /scan` write path, "
                     "then re-runs the MASCAL surge check and the controlled-drug audit check. "
@@ -2449,6 +2576,30 @@ def show_dashboard():
             "for accountability. Use Download CSV to export the visible events.",
         )
         st.subheader("Controlled Drug & Clinical Event Audit Log")
+        with st.expander("➕ Register a clinical event", expanded=False):
+            clinical_types = [
+                "GSW", "BLAST", "HAEMORRHAGE", "INTUBATION", "BURN_MINOR",
+                "BURN_MAJOR", "FRACTURE", "CARDIAC", "ANAPHYLAXIS", "CRUSH",
+                "AMPUTATION", "CHEST_TRAUMA", "TBI", "CBRN", "POLYTRAUMA",
+            ]
+            event_type = st.selectbox("Clinical event type", clinical_types, key="clinical_event_type")
+            event_user = st.text_input("Recorded by", value=st.session_state.username, key="clinical_event_user")
+            st.caption(
+                "Submitting calls `POST /clinical_event`. The API decrements the item quantities "
+                "mapped to this event and writes one audit row per item."
+            )
+            if st.button("Register clinical event", key="register_clinical_event"):
+                response = api_post("/clinical_event", {
+                    "event_type": event_type,
+                    "user": event_user,
+                })
+                if response and "items_updated" in response:
+                    st.success(
+                        f"Registered {event_type}: "
+                        f"{len(response['items_updated'])} inventory item(s) updated."
+                    )
+                else:
+                    st.error(f"Clinical event registration failed: {response}")
         if st.button("🔄 Refresh", key="ref5"): st.rerun()
         logs = api_get("/audit_log")
         if logs:

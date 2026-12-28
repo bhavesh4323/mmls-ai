@@ -85,6 +85,11 @@ class Config:
     cold_chain_loss_h: int = -1       # hour forward cold storage fails at R2E/R1 (-1 = never, PID s5/s6.2)
     blood_spoil_h: float = 0.005      # hourly fractional loss of forward blood stock (short shelf life)
     wbb_units_per_day: float = 0.0    # walking blood bank: fresh units/day added at each Role 2E (Nye benchmark)
+    use_blood_grouping: bool = False
+    use_donor_attrition: bool = False
+    donor_pool_init: int = 120
+    donor_attrition_rate: float = 0.08
+    phased_plan: list = field(default_factory=list)
     order_fail_p: float = 0.0         # DDIL: prob a node cannot send its order this cycle
     seed: int = 42
 

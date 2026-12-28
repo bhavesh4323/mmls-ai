@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from pymongo import MongoClient
+from bson import ObjectId
 from lsco_twin.api import twin_bp
 
 # ── Config ────────────────────────────────────────────────────────────────────
@@ -23,6 +24,7 @@ client     = MongoClient(MONGO_URI)
 db         = client["mmls_ai"]
 inventory_col = db["inventory"]
 audit_col     = db["audit_log"]
+resupply_col  = db["resupply_requests"]
 
 def _inventory_collections():
     return inventory_col, audit_col
@@ -41,6 +43,8 @@ except Exception as exc:
 
 # ── Hours of Supply Engine ────────────────────────────────────────────────────
 def get_hos_tier(hours):
+    if hours is None:
+        return "NO_USAGE"
     if hours == 999 or hours >= 24: return "GREEN"
     if hours >= 12: return "TEAL"
     if hours >= 6:  return "AMBER"
@@ -48,7 +52,7 @@ def get_hos_tier(hours):
     return "PURPLE"
 
 def compute_hos(stock, rate):
-    if rate <= 0: return 999, "GREEN"
+    if rate <= 0: return None, "NO_USAGE"
     hours = round(stock / rate, 2)
     return hours, get_hos_tier(hours)
 
@@ -130,6 +134,11 @@ def clinical_event():
             "POLYTRAUMA":  [("ITM004",3),("ITM006",2),("ITM007",1),("ITM008",1)],
         }
         items_used = EVENT_MAP.get(etype, [])
+        if etype not in EVENT_MAP:
+            return jsonify({
+                "error": "unknown event_type",
+                "allowed_event_types": sorted(EVENT_MAP.keys()),
+            }), 400
         results = []
         for item_id, qty in items_used:
             item = inventory_col.find_one({"item_id": item_id})
@@ -188,7 +197,7 @@ def forecast():
             else:
                 predicted = base_rate * (1 + tempo)
             predicted = max(0.0, predicted)
-            hos, tier = compute_hos(stock, predicted) if predicted > 0 else (999, "GREEN")
+            hos, tier = compute_hos(stock, predicted)
             predictions.append({
                 "item_id": item["item_id"], "item_name": item["item_name"],
                 "current_stock": stock, "predicted_rate": round(predicted, 4),
@@ -205,14 +214,33 @@ def hours_of_supply():
     try:
         items = list(inventory_col.find({}, {"_id": 0}))
         result = []
+        echelon_defaults = {
+            "Role1": (float(request.args.get("reorder_r1_h", 12)), float(request.args.get("target_r1_h", 48))),
+            "Role2": (float(request.args.get("reorder_r2_h", 12)), float(request.args.get("target_r2_h", 48))),
+            "Role3": (float(request.args.get("reorder_r3_h", 36)), float(request.args.get("target_r3_h", 72))),
+        }
         for item in items:
             rate  = item.get("avg_consumption_per_hour", 1.0)
             stock = item.get("current_stock", 0)
             hos, tier = compute_hos(stock, rate)
+            echelon = item.get("echelon","Role1")
+            reorder_h, target_h = echelon_defaults.get(echelon, echelon_defaults["Role1"])
+            needs_reorder = hos is not None and hos <= reorder_h
+            pending_qty = sum(
+                int(req.get("qty", 0))
+                for req in resupply_col.find(
+                    {"item_id": item["item_id"], "status": "PENDING"},
+                    {"qty": 1, "_id": 0},
+                )
+            )
+            suggested_qty = max(0, int(round(target_h * rate - stock - pending_qty))) if needs_reorder else 0
             result.append({
                 "item_id": item["item_id"], "item_name": item["item_name"],
                 "hours_of_supply": hos, "hos_tier": tier,
-                "current_stock": stock, "echelon": item.get("echelon","Role1")
+                "current_stock": stock, "echelon": echelon,
+                "rate": rate, "needs_reorder": needs_reorder,
+                "reorder_point_h": reorder_h, "target_h": target_h,
+                "suggested_qty": suggested_qty, "pending_qty": pending_qty,
             })
         return jsonify(result)
     except Exception as e:
@@ -283,6 +311,102 @@ def register_item():
         return jsonify({"message": f"{item_id} registered successfully", "item_id": item_id}), 200
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+# ── Centralised resupply workflow ───────────────────────────────────────────
+@app.route("/resupply_request", methods=["POST"])
+def create_resupply_request():
+    try:
+        data = request.json or {}
+        item = inventory_col.find_one({"item_id": data.get("item_id")})
+        if not item:
+            return jsonify({"error": "item not found"}), 404
+        qty = int(data.get("qty", 0))
+        if qty <= 0:
+            return jsonify({"error": "qty must be greater than zero"}), 400
+        doc = {
+            "item_id": item["item_id"],
+            "item_name": item["item_name"],
+            "qty": qty,
+            "requested_by": str(data.get("requested_by", "unknown")),
+            "reason": str(data.get("reason", "")),
+            "echelon": item.get("echelon", "Role1"),
+            "status": "PENDING",
+            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "hos_at_request": data.get("hos_at_request"),
+            "tier_at_request": data.get("tier_at_request"),
+            "decided_by": None,
+            "decided_at": None,
+        }
+        result = resupply_col.insert_one(doc)
+        doc["_id"] = str(result.inserted_id)
+        return jsonify(doc), 201
+    except (ValueError, TypeError) as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
+@app.route("/resupply_requests", methods=["GET"])
+def list_resupply_requests():
+    try:
+        limit = min(max(int(request.args.get("limit", 100)), 1), 500)
+        rows = []
+        for doc in resupply_col.find().sort("created_at", -1).limit(limit):
+            doc["_id"] = str(doc["_id"])
+            rows.append(doc)
+        return jsonify(rows)
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
+@app.route("/resupply_request/<request_id>/decision", methods=["POST"])
+def decide_resupply_request(request_id):
+    try:
+        data = request.json or {}
+        action = str(data.get("action", "")).lower()
+        if action not in {"approve", "reject"}:
+            return jsonify({"error": "action must be approve or reject"}), 400
+        try:
+            oid = ObjectId(request_id)
+        except Exception:
+            return jsonify({"error": "invalid request id"}), 404
+        req = resupply_col.find_one({"_id": oid})
+        if not req:
+            return jsonify({"error": "request not found"}), 404
+        if req.get("status") != "PENDING":
+            return jsonify({"error": "request already decided"}), 409
+        decided_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        update = {
+            "status": "APPROVED" if action == "approve" else "REJECTED",
+            "decided_by": str(data.get("decided_by", "unknown")),
+            "decided_at": decided_at,
+        }
+        new_stock = None
+        if action == "approve":
+            item = inventory_col.find_one({"item_id": req["item_id"]})
+            if not item:
+                return jsonify({"error": "item not found"}), 404
+            new_stock = int(item.get("current_stock", 0)) + int(req["qty"])
+            inventory_col.update_one(
+                {"item_id": req["item_id"]},
+                {"$set": {"current_stock": new_stock, "last_updated": datetime.now()}},
+            )
+            audit_col.insert_one({
+                "event_type": "RESUPPLY_APPROVED",
+                "item_id": req["item_id"],
+                "item_name": req["item_name"],
+                "qty_used": -int(req["qty"]),
+                "timestamp": datetime.now(),
+                "user": str(data.get("decided_by", "unknown")),
+                "controlled": bool(item.get("controlled_drug", False)),
+            })
+        resupply_col.update_one({"_id": oid}, {"$set": update})
+        return jsonify({"request_id": request_id, "status": update["status"], "new_stock": new_stock})
+    except (ValueError, TypeError) as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
 
 # ── ENDPOINT 8 — POST /delete_items ──────────────────────────────────────────
 @app.route("/delete_items", methods=["POST"])

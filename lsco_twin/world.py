@@ -37,6 +37,11 @@ class World:
         diurnal = 1 + 0.25 * np.sin(2 * np.pi * (hrs % 24 - 6) / 24)
         surge = np.ones(T)
         surge[cfg.surge_start_h: cfg.surge_start_h + cfg.surge_len_h] = cfg.surge_mult
+        for phase in cfg.phased_plan:
+            start_h = int(phase.get("start_h", 0))
+            end_h = int(phase.get("end_h", 0))
+            multiplier = float(phase.get("casualty_multiplier", 1.0))
+            surge[start_h:end_h] *= multiplier
         profile = diurnal * surge
         profile /= profile.mean()                                  # keep the daily mean at the planning figure
         self.w = w
