@@ -486,7 +486,7 @@ Shows an **abstracted node map** of the supply chain — a planning view of node
   - **R2-BRAVO** (Role 2 — forward surgical team) — colored by its tier
   - **R3-CHARLIE** (Role 3 — combat support hospital) — colored by its tier
 - Grey lines connect supply-chain nodes.
-- Dashed red/amber lines show casualty evacuation flow: R1 → R2E uses the twin baseline 4-hour leg and R1 → R3 uses the 16-hour leg; the twin's evacuation multiplier scales these timings.
+- Dashed red/amber lines show baseline casualty evacuation flow: R1 → R2E uses the twin's 4-hour leg and R1 → R3 uses its 16-hour leg. These map labels remain at baseline; the evacuation multiplier scales timings in the twin simulation.
 - Hover over a marker to see: node name, role, average hours of supply, tier
 
 **Right Side: Node Status Cards**

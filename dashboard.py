@@ -2213,8 +2213,8 @@ def show_dashboard():
                         lon=[echelons[i]["lon"],echelons[i+1]["lon"]],
                         lat=[echelons[i]["lat"],echelons[i+1]["lat"]],
                         mode="lines",line=dict(width=2,color="#8b949e"),showlegend=False))
-                # Abstract casualty evacuation flow: delays match the twin baseline
-                # (R1→R2E 4h, R1→R3 16h) and are scaled by the twin evacuation factor.
+                # Show the twin's baseline evacuation delays; the map stays static
+                # while the evacuation factor changes the simulated timings.
                 r1, r2, r3 = echelons[0], echelons[1], echelons[2]
                 fig.add_trace(go.Scattergeo(
                     lon=[r1["lon"], r2["lon"]],
