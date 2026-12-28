@@ -2,7 +2,7 @@
 ## Complete Project Documentation
 
 **Documentation update:** 28 December 2026  
-Changes in this version include the five-tier XGBoost forecast chart (GREEN, TEAL, AMBER, RED, PURPLE), consistent HoS color coding, and terminology clarifications for the role and triage controls.
+Changes in this version include five-tier XGBoost chart colors and urgency ordering, updated chart guidance, and glossary definitions for tier codes and data-format terminology.
 
 ---
 
@@ -982,6 +982,7 @@ These are important to know so you don't rely on features that don't work as exp
 | **FSC** | Federal Supply Class |
 | **FSE** | Forward Surgical Element |
 | **FST** | Forward Surgical Team |
+| **GREEN** | Hours-of-Supply tier for more than 24 hours remaining |
 | **HoS** | Hours of Supply; estimated stock duration at the current consumption rate |
 | **JSON** | JavaScript Object Notation; the data format used by API requests and responses |
 | **KPI** | Key Performance Indicator |
@@ -993,8 +994,11 @@ These are important to know so you don't rely on features that don't work as exp
 | **NLM / RxNorm** | National Library of Medicine / its normalized clinical-drug terminology system |
 | **NSN** | NATO Stock Number |
 | **pRBC** | Packed Red Blood Cells |
+| **PURPLE** | Hours-of-Supply tier for less than 2 hours remaining |
 | **R1 / R2 / R2E / R3** | Role 1 / Role 2 / Role 2 Enhanced / Role 3 medical-care echelons |
+| **RED** | Hours-of-Supply tier for 2–6 hours remaining |
 | **T1 / T2 / T3** | Triage categories: immediate, urgent, and minor |
+| **TEAL** | Hours-of-Supply tier for 12–24 hours remaining |
 | **TXA** | Tranexamic Acid |
 | **WBB** | Walking Blood Bank |
 | **WH / DEP** | Warehouse / Theatre Depot |

@@ -1751,8 +1751,9 @@ def show_dashboard():
             _screen_help(
                 "xgboost",
                 "XGBoost estimates each visible item's consumption rate from operational tempo and "
-                "casualty mix. **Green = OK**; **red = critical** (RED or PURPLE hours-of-supply "
-                "tier). The table retains the detailed five-tier HoS status.",
+                "casualty mix. Bars are colored by the five Hours-of-Supply tiers: GREEN, TEAL, "
+                "AMBER, RED, and PURPLE. Items are ordered from lowest to highest supply; bar length "
+                "shows predicted consumption rate. Hover for stock and forecast details.",
             )
             st.subheader("XGBoost AI Demand Forecast")
             c1,c2,c3,c4 = st.columns(4)
